@@ -1,0 +1,15 @@
+# Whitelist: everything is ignored except source code and build files.
+# Never commit game assets, extracted data or decompiled code.
+/*
+target/
+*.log
+!/.gitignore
+!/README.md
+!/CREDITS.md
+!/LICENSE*
+!/Cargo.toml
+!/Cargo.lock
+!/rust-toolchain.toml
+!/.github/
+!/crates/
+!/tools/

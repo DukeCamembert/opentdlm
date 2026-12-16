@@ -1,0 +1,47 @@
+[package]
+name = "lm24-app"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "The game: the Le Mans 24 Hours rewrite in Rust (Bevy + wgpu). Reads the installed game at run time. Debug tools live in tools/."
+publish = false
+
+[features]
+# For the installer: the game opens without a console window (its messages are then not shown).
+no-console = []
+
+[dependencies]
+lm24-core = { path = "../lm24-core" }
+lm24-data = { path = "../lm24-data" }
+lm24-engine = { path = "../lm24-engine" }
+lm24-render-bevy = { path = "../lm24-render-bevy" }
+# Video mode sound: the project's own device output (cpal).
+lm24-audio-cpal = { path = "../lm24-audio-cpal" }
+# Steering wheel (DirectInput) and force feedback.
+lm24-input-windows = { path = "../lm24-input-windows" }
+bevy = "0.20"
+# Race music from a folder (improvement): OGG Vorbis. Bevy already brings `lewton` in;
+# WAV is read in `music.rs`.
+lewton = "0.10.2"
+# MP3 and FLAC in the music folder (improvement): pure Rust, only these two formats.
+symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "flac"] }
+
+# CD music as in the original (`sound.dll` uses MCI `cdaudio` and `auxSetVolume`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60.2", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Multimedia"] }
+# The *Media App* music source (improvement): the Windows media controls (WinRT)
+# and the app volume in the mixer. Same version that `wgpu` brings in.
+windows = { version = "0.62.2", features = [
+    "Media",
+    "Media_Control",
+    "Foundation",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+] }

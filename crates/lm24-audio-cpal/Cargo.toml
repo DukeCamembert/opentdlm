@@ -1,0 +1,11 @@
+[package]
+name = "lm24-audio-cpal"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Device sound output (cpal) for the Le Mans 24 Hours rewrite. The engine (lm24-engine) decides what to play; this crate talks to the card. No Bevy."
+publish = false
+
+[dependencies]
+lm24-engine = { path = "../lm24-engine" }
+cpal = "0.17"

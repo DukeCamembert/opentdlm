@@ -1,0 +1,10 @@
+[package]
+name = "lm24-input-windows"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Steering wheel support (DirectInput) for the Le Mans 24 Hours rewrite: reads axes and buttons and applies force feedback. The engine (lm24-engine) decides the forces; this crate talks to the device. std only, no Bevy."
+publish = false
+
+[dependencies]
+lm24-engine = { path = "../lm24-engine" }

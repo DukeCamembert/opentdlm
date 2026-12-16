@@ -1,0 +1,12 @@
+[package]
+name = "lm24-render-bevy"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Translates the engine's scene (lm24-engine) to the GPU (Bevy). Used by the game (lm24-app). The engine does not depend on it."
+publish = false
+
+[dependencies]
+lm24-data = { path = "../lm24-data" }
+lm24-engine = { path = "../lm24-engine" }
+bevy = "0.20"

@@ -1,0 +1,11 @@
+# The project's toolchain.
+#
+# Do not pin the host triple (e.g. "-x86_64-pc-windows-msvc"): the same file must work on Windows
+# (MSVC) and on WSL/Linux. `rustup` picks each system's default host.
+#
+# The version is pinned because rustc 1.98.0 and 1.99.0 miscompile
+# `if v < 0x8000 { v.max(inf) } else { 0x7fff }` at opt-level >= 1 (they return `v`), which breaks
+# the car forces. 1.100.0 is correct.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]

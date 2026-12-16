@@ -1,0 +1,15 @@
+[package]
+name = "lm24-viewer"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Debug tool: viewers for the models and tracks of Le Mans 24 Hours (Bevy + wgpu). Reads the installed game at run time. Not the game itself."
+publish = false
+
+[dependencies]
+lm24-data = { path = "../../crates/lm24-data" }
+# `lm24-engine` is used to read the car (mesh per strip, materials,
+# wheels). `lm24-render-bevy` is not used: the viewer has its own scene-to-GPU
+# translation (`src/car.rs`).
+lm24-engine = { path = "../../crates/lm24-engine" }
+bevy = "0.20"

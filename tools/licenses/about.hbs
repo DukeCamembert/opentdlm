@@ -1,0 +1,29 @@
+THIRD-PARTY LICENCES
+====================
+
+Open TDLM is licensed under the GNU General Public License version 3 or later (LICENSE.txt). Its
+programs are built with the Rust libraries listed below, each under its own licence. The full text
+of every licence follows, with the libraries that use it. The source code of each library is
+available from crates.io (https://crates.io) and from the repository shown next to it.
+
+FFmpeg, which decodes the game's videos, is a separate program with its own licence and source:
+see tools\ffmpeg\README.txt.
+
+Overview
+--------
+{{#each overview}}
+{{{name}}}: {{count}} {{#if (eq count 1)}}library{{else}}libraries{{/if}}
+{{/each}}
+
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}} ({{id}})
+
+Used by:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}} ({{crate.repository}}){{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

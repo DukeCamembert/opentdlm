@@ -1,0 +1,11 @@
+[package]
+name = "lm24-engine"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "The engine of the Le Mans 24 Hours rewrite: runtime and subsystems (simulation, world, drawing, audio, frontend). Pure Rust; the window belongs to lm24-app."
+publish = false
+
+[dependencies]
+lm24-core = { path = "../lm24-core" }
+lm24-data = { path = "../lm24-data" }

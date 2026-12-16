@@ -1,0 +1,11 @@
+[package]
+name = "lm24-extract"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Extracts the Le Mans 24 Hours files from the original disc (InstallShield 5) into a local folder."
+publish = false
+
+[dependencies]
+miniz_oxide = "0.8"
+lm24-core = { path = "../lm24-core" }

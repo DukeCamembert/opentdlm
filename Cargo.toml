@@ -1,0 +1,45 @@
+# Workspace of Open TDLM, a rewrite of Le Mans 24 Hours.
+#
+# Each piece of the engine is its own small crate under `crates/`:
+#
+#   lm24-core           foundations (game folder, fixed-step clock, MD5), std only
+#   lm24-extract        extracts the game files from the original disc (InstallShield 5)
+#   lm24-data           readers for the game's file formats and the measured models (pure Rust)
+#   lm24-engine         the engine: runtime, simulation, world, drawing, video, AI, input (pure Rust)
+#   lm24-render-bevy    the engine's scene -> GPU (Bevy)
+#   lm24-audio-cpal     sound output
+#   lm24-input-windows  steering wheel and force feedback (DirectInput)
+#   lm24-app            the game (Bevy + wgpu binary)
+#   lm24-setup          the installer (a step-by-step window, egui)
+#
+# Debug tools live under `tools/` and are not part of the game:
+#
+#   tools/lm24-viewer   viewers for tracks, cars, textures and scenes
+[workspace]
+resolver = "2"
+members = [
+    "crates/lm24-core",
+    "crates/lm24-extract",
+    "crates/lm24-data",
+    "crates/lm24-engine",
+    "crates/lm24-render-bevy",
+    "crates/lm24-audio-cpal",
+    "crates/lm24-input-windows",
+    "crates/lm24-app",
+    "crates/lm24-setup",
+    "tools/lm24-viewer",
+]
+
+# The licence of all of Open TDLM's own crates (the text is in LICENSE).
+[workspace.package]
+license = "GPL-3.0-or-later"
+
+# Plain `cargo run` (the `dev` profile) follows Bevy's advice: light optimization for our code and
+# full optimization for the libraries. Without it a race with opponents cannot keep up with real
+# time in `dev` (measured: 8.1 ms per step with 3 opponents, against 1.2 ms in `--release`).
+# Overflow checks and `debug_assert` stay on.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

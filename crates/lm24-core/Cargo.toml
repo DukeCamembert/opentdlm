@@ -1,0 +1,9 @@
+[package]
+name = "lm24-core"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Shared foundations of the Le Mans 24 Hours rewrite: install folder, fixed-step clock and MD5."
+publish = false
+
+[dependencies]

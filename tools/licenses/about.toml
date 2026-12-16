@@ -1,0 +1,29 @@
+# cargo-about: the licences of the Rust libraries built into Open TDLM's programs.
+#
+#   cargo about generate -c tools/licenses/about.toml tools/licenses/about.hbs -o THIRD-PARTY-LICENSES.txt
+#
+# The release workflow runs it and ships the result with the game. A library under a licence not in
+# `accepted` stops the generation: check that licence before adding it here.
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+# Only what the Windows programs are built from.
+targets = ["x86_64-pc-windows-msvc"]
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+# Open TDLM's own crates (GPL-3.0-or-later, in LICENSE).
+private = { ignore = true }

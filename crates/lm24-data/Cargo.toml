@@ -1,0 +1,10 @@
+[package]
+name = "lm24-data"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "Readers for the data formats of Le Mans 24 Hours (Test Drive: Le Mans)."
+publish = false
+
+[dependencies]
+# No dependencies for now: the parsers use std only.

@@ -145,6 +145,18 @@ Each `<path>=<file>` after the two programs is a file the setup installs at `<pa
 folder. `lm24-setup.exe` also runs on its own; without a packed program it installs the
 `lm24-app.exe` next to it, and nothing else.
 
+The debug viewer opens the installed tracks, with a car on the grid if you pick one, and has a
+tab for the textures, the frontend images, the loading screens and the track script maps. It
+draws with the same code as the game and never writes to the game folder:
+
+```powershell
+cargo run --release -p lm24-viewer                                  # the first installed track
+$env:CAR = "LMCAR08"; cargo run --release -p lm24-viewer           # with that car on the grid
+```
+
+In the 3D view: right button and drag to turn, mouse wheel to zoom, `W A S D` to move, `Space` /
+`Ctrl` to go up / down, `Shift` to go faster, `R` to reset the view.
+
 Releases are built by `.github/workflows/release.yml`, which only creates drafts; publishing is
 manual. The release tag must be `v` plus the version in `crates/lm24-setup/Cargo.toml`, because the
 update check compares the two.
@@ -162,7 +174,7 @@ update check compares the two.
 | `lm24-extract` | Copies game files from the disc or `.iso` |
 | `lm24-setup` | Setup, launcher and update check |
 | `lm24-app` | The game program |
-| `tools/lm24-viewer` | Debug viewer for tracks, cars, textures and scenes |
+| `tools/lm24-viewer` | Debug viewer: tracks and a car on the grid, drawn by the game's own renderer, plus the textures, frontend images and track script maps, in an egui interface |
 
 ## Known issues
 

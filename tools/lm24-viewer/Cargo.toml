@@ -3,13 +3,18 @@ name = "lm24-viewer"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true
-description = "Debug tool: viewers for the models and tracks of Le Mans 24 Hours (Bevy + wgpu). Reads the installed game at run time. Not the game itself."
+description = "Debug tool: viewer for the tracks and cars of Le Mans 24 Hours, drawn by the same code as the game. Reads the installed game at run time. Not the game itself."
 publish = false
 
 [dependencies]
+lm24-core = { path = "../../crates/lm24-core" }
 lm24-data = { path = "../../crates/lm24-data" }
-# `lm24-engine` is used to read the car (mesh per strip, materials,
-# wheels). `lm24-render-bevy` is not used: the viewer has its own scene-to-GPU
-# translation (`src/car.rs`).
+# The world, the scene and the car come from the engine; the scene-to-GPU translation is the SAME
+# one the game uses (`lm24-render-bevy`).
 lm24-engine = { path = "../../crates/lm24-engine" }
+lm24-render-bevy = { path = "../../crates/lm24-render-bevy" }
 bevy = "0.20"
+# The interface (panels, lists, check boxes). MIT licence. Without clipboard and link opening (the
+# `manage_clipboard`/`open_url` features pull in BSL-1.0 libraries, which the licence list does not
+# accept, and the viewer does not need them).
+bevy_egui = { version = "0.43", default-features = false, features = ["render", "default_fonts"] }

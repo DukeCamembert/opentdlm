@@ -26,9 +26,15 @@ lewton = "0.10.2"
 # MP3 and FLAC in the music folder (improvement): pure Rust, only these two formats.
 symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "flac"] }
 
+# The project's icon inside the `.exe` (`build.rs`).
+[build-dependencies]
+winresource = "0.1.34"
+
 # CD music as in the original (`sound.dll` uses MCI `cdaudio` and `auxSetVolume`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.60.2", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Multimedia"] }
+# The window icon (`window_icon.rs`): resource 1 of the `.exe` itself.
+windows-sys = { version = "0.60.2", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6.2"
 # The *Media App* music source (improvement): the Windows media controls (WinRT)
 # and the app volume in the mixer. Same version that `wgpu` brings in.
 windows = { version = "0.62.2", features = [

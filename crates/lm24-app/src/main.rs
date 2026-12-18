@@ -36,6 +36,8 @@ use lm24_engine::runtime::Runtime;
 use lm24_engine::video::ConfigVideo;
 use lm24_engine::world::{World, Textures};
 
+/// The window icon (the project's, resource 1 of the `.exe`).
+mod window_icon;
 /// The introduction of the start (`int0.f24`, `info.avi`, `pc_LM_int.AVI`) before the menus.
 mod introduction;
 mod name_showcase;
@@ -417,6 +419,7 @@ fn main() {
         }),
         ..default()
     }))
+    .add_plugins(window_icon::plugin)
     .insert_resource(Game { runtime, video })
     .insert_resource(profile)
     .insert_resource(phase)

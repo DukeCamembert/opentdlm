@@ -15,6 +15,18 @@ use crate::state::State;
 const ACCENT: Color32 = Color32::from_rgb(232, 190, 72);
 const DIM: Color32 = Color32::from_rgb(150, 150, 150);
 
+/// The menus hidden (`H`, or the top bar button): only the 3D scene shows, over the whole window.
+/// In the «Images» tab the menus always show.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct HiddenMenus(pub bool);
+
+/// `H` hides or shows the menus (only when egui does not want the keyboard).
+pub fn toggle_menus(keys: Res<ButtonInput<KeyCode>>, mut hidden: ResMut<HiddenMenus>) {
+    if keys.just_pressed(KeyCode::KeyH) {
+        hidden.0 = !hidden.0;
+    }
+}
+
 /// The style (once, on the first frame).
 pub fn style(mut contexts: EguiContexts, mut done: Local<bool>) -> Result {
     if *done {
@@ -42,8 +54,14 @@ pub fn panels(
     mut area: ResMut<FreeArea>,
     mut reset: ResMut<crate::camera::ResetView>,
     mut images: ResMut<Images>,
+    mut hidden: ResMut<HiddenMenus>,
+    mut orbit: ResMut<crate::camera::Orbit>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
+    if hidden.0 && !images.open {
+        *area = FreeArea::default();
+        return Ok(());
+    }
     let mut root = Ui::new(
         ctx.clone(),
         "root".into(),
@@ -53,7 +71,7 @@ pub fn panels(
     );
 
     let top = egui::Panel::top("top")
-        .show(&mut root, |ui| top_bar(ui, &state, &mut images))
+        .show(&mut root, |ui| top_bar(ui, &state, &mut images, &mut hidden))
         .response
         .rect
         .height();
@@ -67,7 +85,8 @@ pub fn panels(
                     ui.label(RichText::new("Camera:").color(ACCENT));
                     ui.label(
                         "right button + drag = turn · wheel = zoom · W A S D = move · \
-                         Space / Ctrl = up / down · Shift = faster · R = reset the view",
+                         Space / Ctrl = up / down · Shift = faster · R = reset the view · \
+                         H = hide / show the menus",
                     );
                 }
             });
@@ -82,7 +101,7 @@ pub fn panels(
             if images.open {
                 image_choices(ui, &mut state, &mut images)
             } else {
-                choices(ui, &mut state, &mut reset)
+                choices(ui, &mut state, &mut reset, &mut orbit)
             }
         })
         .response
@@ -118,12 +137,15 @@ pub fn panels(
     Ok(())
 }
 
-fn top_bar(ui: &mut Ui, state: &State, images: &mut Images) {
+fn top_bar(ui: &mut Ui, state: &State, images: &mut Images, hidden: &mut HiddenMenus) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("lm24 · viewer").strong().color(ACCENT));
         ui.separator();
         ui.selectable_value(&mut images.open, false, "3D scene");
         ui.selectable_value(&mut images.open, true, "Images");
+        if !images.open && ui.button("Hide menus (H)").clicked() {
+            hidden.0 = true;
+        }
         ui.separator();
         match state.current_track() {
             Some(p) => ui.label(RichText::new(&p.dir_name).strong()),
@@ -147,7 +169,12 @@ fn heading(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong().color(ACCENT));
 }
 
-fn choices(ui: &mut Ui, state: &mut State, reset: &mut crate::camera::ResetView) {
+fn choices(
+    ui: &mut Ui,
+    state: &mut State,
+    reset: &mut crate::camera::ResetView,
+    orbit: &mut crate::camera::Orbit,
+) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         // --- The track -----------------------------------------------------------------------
         heading(ui, "Track");
@@ -226,6 +253,36 @@ fn choices(ui: &mut Ui, state: &mut State, reset: &mut crate::camera::ResetView)
             );
             let filter = state.filter.to_lowercase();
             let mut new = None;
+            // The previous / next car of the visible list (with the filter), wrapping at the ends.
+            let visible: Vec<usize> = state
+                .cars
+                .iter()
+                .enumerate()
+                .filter(|(_, k)| {
+                    filter.is_empty()
+                        || k.section.to_lowercase().contains(&filter)
+                        || k.readable.to_lowercase().contains(&filter)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            ui.horizontal(|ui| {
+                let step = if ui.button("◀ Previous").clicked() {
+                    Some(-1)
+                } else if ui.button("Next ▶").clicked() {
+                    Some(1)
+                } else {
+                    None
+                };
+                if let (Some(step), false) = (step, visible.is_empty()) {
+                    let n = visible.len() as i64;
+                    let j = match visible.iter().position(|&i| Some(i) == state.car) {
+                        Some(p) => (p as i64 + step).rem_euclid(n),
+                        None if step > 0 => 0,
+                        None => n - 1,
+                    };
+                    new = Some(visible[j as usize]);
+                }
+            });
             egui::ScrollArea::vertical()
                 .id_salt("cars")
                 .max_height(360.0)
@@ -249,7 +306,7 @@ fn choices(ui: &mut Ui, state: &mut State, reset: &mut crate::camera::ResetView)
                         }
                     }
                 });
-            if let Some(i) = new {
+            if let Some(i) = new.filter(|&i| state.car != Some(i)) {
                 state.car = Some(i);
                 state.requested = true;
             }
@@ -274,6 +331,16 @@ fn choices(ui: &mut Ui, state: &mut State, reset: &mut crate::camera::ResetView)
 
         ui.add_space(8.0);
         ui.separator();
+        let text = if orbit.on { "Stop the orbit" } else { "Orbit around the car" };
+        if ui.button(text).clicked() {
+            orbit.on = !orbit.on;
+        }
+        ui.add(
+            egui::Slider::new(&mut orbit.degrees_per_second, -120.0..=120.0)
+                .text("speed (°/s)")
+                .fixed_decimals(0),
+        )
+        .on_hover_text("Degrees per second; negative turns the other way.");
         if ui.button("Reset the view (R)").clicked() {
             reset.0 = true;
         }

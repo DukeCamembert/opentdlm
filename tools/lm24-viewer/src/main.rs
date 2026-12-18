@@ -4,7 +4,8 @@
 //! `lm24-engine` builds the world and the scene (`render::mount`) and `lm24-render-bevy` translates
 //! it for the GPU (`draw`) — see `scene.rs`. The interface is egui (`ui.rs`): pick the track, sky,
 //! darkness and car on the left; see what was drawn and the car sheet on the right. The «Images» tab
-//! shows the textures, the frontend images and the track script map (`images.rs`).
+//! shows the textures, the frontend images and the track script map (`images.rs`). `H` hides the
+//! menus. Changing the car keeps the camera where it is; changing the track resets it.
 //!
 //! Reads the game installation at run time (`LM24_GAME_DIR`, the saved root or the default path)
 //! and never writes to it.
@@ -64,9 +65,14 @@ fn main() {
     .init_resource::<images::Images>()
     .init_resource::<wheels::SceneWheels>()
     .init_resource::<effects::SceneEffects>()
+    .init_resource::<ui::HiddenMenus>()
     .add_systems(Startup, startup)
     .add_systems(EguiPrimaryContextPass, (ui::style, ui::panels).chain())
-    .add_systems(Update, (scene::rebuild, cameras_for_tab, screenshot_if_asked));
+    .add_systems(Update, (scene::rebuild, cameras_for_tab, screenshot_if_asked))
+    .add_systems(
+        Update,
+        ui::toggle_menus.run_if(not(bevy_egui::input::egui_wants_any_keyboard_input)),
+    );
     camera::register(&mut app);
     // The wheels are rebuilt with this frame's camera (after `apply`).
     app.add_systems(

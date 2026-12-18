@@ -40,6 +40,11 @@ type FromScene = Or<(
 )>;
 
 /// Rebuilds the scene when the interface asks for it ([`State::requested`]).
+///
+/// The camera is reset only when the track changes (or on the first build) and when a car appears
+/// where there was none (the view goes behind it): changing the car, removing it, or changing the
+/// sky or the darkness keeps the camera where it is.
+#[allow(clippy::too_many_arguments)]
 pub fn rebuild(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -50,6 +55,7 @@ pub fn rebuild(
     mut wheels: ResMut<crate::wheels::SceneWheels>,
     mut effects: ResMut<crate::effects::SceneEffects>,
     old: Query<Entity, (FromScene, Without<UiOverlayCamera>, Without<ChildOf>)>,
+    mut built: Local<Option<(usize, bool)>>,
 ) {
     if !state.requested {
         return;
@@ -82,7 +88,13 @@ pub fn rebuild(
             );
             state.info = Some(info);
             state.error = None;
-            reset.0 = true;
+            // (track, with a car)
+            let now = (state.track, state.car.is_some());
+            let new_car = now.1 && built.is_some_and(|(_, had)| !had);
+            if built.is_none_or(|(track, _)| track != now.0) || new_car {
+                reset.0 = true;
+            }
+            *built = Some(now);
         }
         Err(e) => {
             error!("scene: {e}");

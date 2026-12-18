@@ -5,6 +5,11 @@
 //! - `W A S D` → move the focus over the ground, `Space` / `Ctrl` → up / down, `Shift` → faster;
 //! - arrow keys → turn and tilt; `R` → reset the view.
 //!
+//! The view is reset when the track changes, not when the car, the sky or the darkness change.
+//!
+//! The **orbit** (button on the left panel) turns the camera around the car by itself, at the chosen
+//! speed; the mouse and the keys still change the distance and the tilt.
+//!
 //! The mouse and the keys only count when egui does not want them (over a panel, or typing). The
 //! 3D camera is the one `lm24_render_bevy::draw` creates; here only its `Transform` and its
 //! `viewport` (the free area between the panels) are changed.
@@ -50,7 +55,40 @@ pub struct FreeArea {
     pub bottom: f32,
 }
 
-/// Asks for the view to be reset (after a rebuild, or with `R`).
+/// The automatic orbit: the camera turns around the focus at `degrees_per_second` (negative = the
+/// other way).
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct Orbit {
+    pub on: bool,
+    pub degrees_per_second: f32,
+}
+
+impl Default for Orbit {
+    fn default() -> Self {
+        Self { on: false, degrees_per_second: 20.0 }
+    }
+}
+
+/// Turns the view while the orbit is on. When it is switched on, the focus goes to the car (if any).
+pub fn orbit(
+    orbit: Res<Orbit>,
+    state: Res<State>,
+    time: Res<Time>,
+    mut view: ResMut<View>,
+    mut was_on: Local<bool>,
+) {
+    if orbit.on && !*was_on {
+        if let Some(p) = state.info.as_ref().and_then(|i| i.car_at) {
+            view.focus = p;
+        }
+    }
+    *was_on = orbit.on;
+    if orbit.on {
+        view.azimuth += orbit.degrees_per_second.to_radians() * time.delta_secs();
+    }
+}
+
+/// Asks for the view to be reset (after building another track, or with `R`).
 #[derive(Resource, Debug, Clone, Copy, Default)]
 pub struct ResetView(pub bool);
 
@@ -86,7 +124,7 @@ impl View {
     }
 }
 
-/// Resets the view when the scene has just been built (`scene::rebuild` asks) or with `R`.
+/// Resets the view when another track has just been built (`scene::rebuild` asks) or with `R`.
 pub fn reset(state: Res<State>, mut requested: ResMut<ResetView>, mut view: ResMut<View>) {
     if !requested.0 {
         return;
@@ -204,10 +242,12 @@ pub fn register(app: &mut App) {
     app.init_resource::<View>()
         .init_resource::<FreeArea>()
         .init_resource::<ResetView>()
+        .init_resource::<Orbit>()
         .add_systems(
             Update,
             (
                 reset,
+                orbit,
                 mouse.run_if(not(egui_wants_any_pointer_input)),
                 keys.run_if(not(egui_wants_any_keyboard_input)),
                 apply,

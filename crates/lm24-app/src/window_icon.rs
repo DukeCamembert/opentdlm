@@ -33,7 +33,7 @@ mod platform {
     use raw_window_handle::RawWindowHandle;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON,
+        GetSystemMetrics, LoadImageW, PostMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON,
         SM_CXSMICON, WM_SETICON,
     };
 
@@ -45,6 +45,9 @@ mod platform {
         // SAFETY: `GetModuleHandleW(null)` is this `.exe`; resource 1 is asked for by number
         // (`MAKEINTRESOURCE(1)`); `hwnd` is the live window of this process. The icons stay alive
         // while the window lives (the window does not copy them), so they are not destroyed.
+        // `PostMessageW`, not `SendMessageW`: this system runs on a Bevy worker thread while the window
+        // belongs to the main thread, which waits for the frame to end. `SendMessageW` waited for its
+        // reply and the two threads waited for each other: the game froze at startup.
         unsafe {
             let exe = GetModuleHandleW(std::ptr::null());
             let load = |side: i32| LoadImageW(exe, 1 as *const u16, IMAGE_ICON, side, side, LR_DEFAULTCOLOR);
@@ -54,10 +57,10 @@ mod platform {
                 return Err("the .exe has no resource 1 (did build.rs not add it?)".into());
             }
             if !large.is_null() {
-                SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, large as isize);
+                PostMessageW(hwnd, WM_SETICON, ICON_BIG as usize, large as isize);
             }
             if !small.is_null() {
-                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
+                PostMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
             }
         }
         Ok(())

@@ -2260,10 +2260,55 @@ pub fn weather_icon(weather: u32, track: u32, day_hour: u32) -> &'static str {
     }
 }
 
-/// The weather icon of screen 16 (`0x10053ae0`): it never reads the time of day or `+0x20e4c`; it
-/// uses the weather engine globals.
-pub fn icon_16(weather: u32) -> &'static str {
-    WEATHER_ICONS[(weather as usize).min(3)]
+/// The `WCOND` fields that `FUN_10026450` (`0x10026587..0x100265f5`) leaves in the globals for
+/// each line it reads: those of **the drawn condition** (the loop exits on it), or those of the
+/// file's last one if the draw hits none. They start at 0 (`frontend.dll` globals).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct JuneWsWeather {
+    /// `DAT_101e29f4`: column `R` (rain).
+    pub rain: u32,
+    /// `DAT_101e29f8`: column `F` (fog).
+    pub fog: u32,
+    /// `DAT_101e29fc`: column `L` (lightning).
+    pub lightning: u32,
+    /// `_DAT_101e2a04`: column `FogDist`.
+    pub fog_distance: f32,
+    /// `DAT_101e2a00`: column `RainDensity` (the 4th of the 5 integers after `FogDist`).
+    pub rain_density: u32,
+}
+
+impl JuneWsWeather {
+    /// The fields of one `WCOND` line.
+    pub fn of(c: &lm24_data::ws::WeatherCondition) -> Self {
+        Self {
+            rain: u32::from(c.rain),
+            fog: u32::from(c.fog),
+            lightning: u32::from(c.lightning),
+            fog_distance: c.fog_distance,
+            rain_density: c.rain_density,
+        }
+    }
+}
+
+/// The weather icon of **screen 16** (*Le Mans Track*, `FUN_10053ae0` `0x10053bcd..0x10053c4a`):
+/// it does not read the time of day or `+0x20e4c`, only the drawn `june.ws` condition
+/// ([`JuneWsWeather`]): lightning -> `storm` (id 70); rain with `RainDensity == 0x4b0` -> `sp1`
+/// (id 42, `+0x1f8`), other rain -> `rain` (69); fog with `FogDist <= 0.5` -> `fog` (68); the rest
+/// (clear sky and light fog) -> `sun` (67).
+pub fn icon_16(t: &JuneWsWeather) -> &'static str {
+    if t.lightning != 0 {
+        "storm.f24"
+    } else if t.rain != 0 {
+        if t.rain_density == 0x4b0 {
+            "sp1.f24"
+        } else {
+            "rain.f24"
+        }
+    } else if t.fog != 0 && !(0.5 < t.fog_distance) {
+        "fog.f24"
+    } else {
+        "sun.f24"
+    }
 }
 
 //
@@ -2669,6 +2714,9 @@ pub struct Game {
     /// `DAT_101ef40c`: the `june.ws` condition drawn at the end of `frontend_init`
     /// ([`Game::draw_time_condition`]); starts at 0.
     pub time_101ef40c_condition: u32,
+    /// The globals `DAT_101e29f4..2a04` that the same draw leaves ([`JuneWsWeather`]); the icon of
+    /// screen 16 comes from them ([`icon_16`]).
+    pub june_ws_weather: JuneWsWeather,
     /// `+0x20e60` (= `DAT_006eae14` in the engine, the rain class): 0 the heaviest, 3 no rain. It
     /// is the same memory in `lemans.exe`, so it survives from one race to the next.
     pub rain_20e60: u32,
@@ -2823,10 +2871,19 @@ impl Game {
 
     /// The end of `frontend_init` (`0x10019e46`): `FUN_10026450(june.ws, rand() % 100)` with the
     /// CRT `rand()` ([`Game::attract_prng`]).
-    pub fn draw_time_condition(&mut self, weights: &[u32]) {
+    ///
+    /// Each `WCOND` read writes the icon globals ([`Game::june_ws_weather`]) before adding its
+    /// weight, so those of the drawn condition stay (or those of the last one, with no draw).
+    pub fn draw_time_condition(&mut self, conditions: &[lm24_data::ws::WeatherCondition]) {
         let r = (self.attract_prng.rand() % 100) as i32;
-        if let Some(k) = june_ws_condition(weights, r) {
-            self.time_101ef40c_condition = k as u32;
+        let mut sum: i64 = 0;
+        for (k, c) in conditions.iter().enumerate() {
+            self.june_ws_weather = JuneWsWeather::of(c);
+            sum += i64::from(c.start_chance);
+            if i64::from(r) < sum {
+                self.time_101ef40c_condition = k as u32;
+                return;
+            }
         }
     }
 
@@ -2906,6 +2963,7 @@ impl Default for Game {
             seed_0x10: 0,
             loading_screen: 0,
             time_101ef40c_condition: 0,
+            june_ws_weather: JuneWsWeather::default(),
             rain_20e60: 3,
             targets_20a0c: START_TARGETS,
             mode_le_mans_1024de40: 0,
@@ -10675,11 +10733,37 @@ mod tests {
             [0, 1, 2, 3, 4, 5, 6, 7, 10].map(condition_rain),
             [3, 2, 1, 1, 0, 0, 0, 3, 3]
         );
+        // Made-up conditions with those weights (R F L FogDist R G B RainDensity Start), one per
+        // icon branch.
+        let rows = [
+            (0, 0, 0, 4.0, 1000), (1, 1, 0, 4.0, 1200), (1, 1, 0, 2.0, 600), (1, 0, 0, 1.0, 500),
+            (1, 1, 1, 0.3, 200), (0, 0, 1, 1.0, 1000), (1, 0, 1, 0.1, 100), (0, 1, 0, 2.0, 1000),
+            (0, 1, 0, 0.6, 1000), (0, 1, 0, 0.5, 1000), (0, 1, 0, 0.1, 1000),
+        ];
+        let text: String = std::iter::once(format!("WCONDNUM {}\n", rows.len()))
+            .chain(rows.iter().zip(weights).map(|(&(r, f, l, d, n), w)| {
+                format!("WCOND {r} {f} {l} {d} 100 100 100 {n} {w}\n")
+            }))
+            .collect();
+        let ws = lm24_data::ws::WeatherScript::parse(&text);
+        assert_eq!(ws.conditions.len(), rows.len());
         let mut j = Game::default();
         let mut mirror = j.attract_prng;
-        j.draw_time_condition(&weights);
+        j.draw_time_condition(&ws.conditions);
         let r = (mirror.rand() % 100) as i32;
         assert_eq!(Some(j.time_101ef40c_condition as usize), june_ws_condition(&weights, r));
+        // The screen 16 icon is the drawn condition's.
+        let k = j.time_101ef40c_condition as usize;
+        assert_eq!(j.june_ws_weather, JuneWsWeather::of(&ws.conditions[k]), "condition {k}");
+        let icons: Vec<&str> =
+            ws.conditions.iter().map(|c| icon_16(&JuneWsWeather::of(c))).collect();
+        assert_eq!(
+            icons,
+            [
+                "sun.f24", "sp1.f24", "rain.f24", "rain.f24", "storm.f24", "storm.f24",
+                "storm.f24", "sun.f24", "sun.f24", "fog.f24", "fog.f24"
+            ]
+        );
         j.time_101ef40c_condition = 4;
         j.fields.c44 = 7;
         j.open_race(RaceOrigin::LeMans { ticks: 0x5460 });

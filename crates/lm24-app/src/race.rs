@@ -1185,6 +1185,11 @@ pub struct Race {
     /// The height of the origin of the player's car above the road (used by opponents without a
     /// model).
     pub grid_height: f32,
+    /// The starting places where the car meshes were **baked** (the scene build), kept before
+    /// [`Race::redo_grid_places`] changes them (the 11->5 switch and the slots of `FUN_00425ad0`).
+    /// The meshes are not rebuilt: the drawing undoes this pose, not the current one
+    /// ([`Race::mesh_starts`]).
+    pub mesh_starts: Option<Vec<[f32; 3]>>,
 }
 
 /// The ranking of the race (`FUN_00479780`, `lm24_data::ai_sense::standings_479780`), by table
@@ -1216,6 +1221,10 @@ pub struct EngineArrival {
     /// `DAT_004bda5c[0..0x30]`: the copy of the ranking table `DAT_004bd99c[0..0x30]` (`[place −
     /// 1]`).
     pub frozen_table_4bda5c: Vec<Option<usize>>,
+    /// The list `DAT_006eacf8` as the front end left it (the car number of each slot), taken at
+    /// the 1st restart, before [`Race::slots_of_425ad0`] changes any slot: it is what stays in the
+    /// entries of [`EngineArrival::order_6eacf8`] that the engine did not write.
+    pub frontend_order: Option<Vec<Option<u32>>>,
 }
 
 impl Default for EngineArrival {
@@ -1224,6 +1233,7 @@ impl Default for EngineArrival {
             position_per_number_4a94f4: vec![0; 256],
             order_6eacf8: vec![None; ARRIVAL_PLACES],
             frozen_table_4bda5c: vec![None; ARRIVAL_PLACES],
+            frontend_order: None,
         }
     }
 }
@@ -1499,6 +1509,7 @@ impl Race {
             event_9fe408: 0,
             session_grid: grid.clone(),
             grid_height: height,
+            mesh_starts: None,
         };
         c.start_position();
         c.variant_far_512();
@@ -2288,6 +2299,12 @@ impl Race {
         v
     }
 
+    /// The places where the car meshes were baked: the saved [`Race::mesh_starts`], or the
+    /// starting ones while none has changed.
+    pub fn mesh_starts(&self) -> Vec<[f32; 3]> {
+        self.mesh_starts.clone().unwrap_or_else(|| self.start_positions())
+    }
+
     /// The starting positions of all cars (the player and the AI ones), in `E`.
     pub fn start_positions(&self) -> Vec<[f32; 3]> {
         let mut v = Vec::with_capacity(1 + self.ai.len());
@@ -2343,6 +2360,11 @@ impl Race {
     /// The restart (the `R` key): the player returns to the start ([`RaceState::restart`]) and each
     /// AI car to its grid place.
     pub fn restart(&mut self) {
+        // The mode variant (`FUN_004235d0` -> `FUN_00426d20` etc.) calls `FUN_00425ad0`: the slots
+        // come again from list `6eacf8`, which the end of qualifying rewrote.
+        if self.slots_of_425ad0() {
+            self.redo_grid_places();
+        }
         self.player.restart();
         self.session.reset_all_vars();
         self.ai_drives_player = false;
@@ -3807,8 +3829,84 @@ impl Race {
         }
     }
 
+    /// **`FUN_00425ad0`** (called by every mode variant, `0x425c93`..`0x4277b3`): for each car `i`
+    /// of the table, `+0x2144` = the `k` where `DAT_006eacf8[k] == DAT_006eac38[i]` (the car
+    /// number); the last matching `k` wins, and with none the slot stays as it was (the `-1` of
+    /// `0x472620`/`0x451b63` matches no car). The end of qualifying ([`Race::fix_arrival`], branch
+    /// 9/10/11) writes the reversed ranking there, so the race that follows (11->5, 10->4, 9->3)
+    /// starts in the order of the times. Returns whether any slot changed.
+    pub fn slots_of_425ad0(&mut self) -> bool {
+        // With nothing written by the engine the list is the front end's, where the slots already
+        // came from; the test grid (no player slot) has no list.
+        if self.arrival.order_6eacf8.iter().all(Option::is_none)
+            || (self.session_grid.player_slot.is_none() && !self.without_player())
+        {
+            return false;
+        }
+        let n = self.n_in_table();
+        let numbers: Vec<u32> = (0..n).map(|i| self.table_number_5b4(i) as u32).collect();
+        let slot_of = |c: &Self, i: usize| -> Option<i32> {
+            match c.table_car(i)? {
+                0 => c.session_grid.player_slot,
+                k => c.session_grid.ai.get(k - 1).map(|&(_, s)| s),
+            }
+        };
+        if self.arrival.frontend_order.is_none() {
+            let mut f = vec![None; n.max(ARRIVAL_PLACES)];
+            for (i, &number) in numbers.iter().enumerate() {
+                if let Some(e) = slot_of(self, i)
+                    .and_then(|s| usize::try_from(s).ok())
+                    .and_then(|s| f.get_mut(s))
+                {
+                    *e = Some(number);
+                }
+            }
+            self.arrival.frontend_order = Some(f);
+        }
+        let frontend = self.arrival.frontend_order.clone().unwrap_or_default();
+        let order: Vec<Option<u32>> = (0..n)
+            .map(|k| {
+                self.arrival.order_6eacf8.get(k).copied().flatten()
+                    .or_else(|| frontend.get(k).copied().flatten())
+            })
+            .collect();
+        let mut changed = false;
+        for (i, &number) in numbers.iter().enumerate() {
+            let Some(k) = order.iter().rposition(|&e| e == Some(number)) else {
+                continue;
+            };
+            let k = k as i32;
+            if slot_of(self, i) == Some(k) {
+                continue;
+            }
+            changed = true;
+            match self.table_car(i) {
+                Some(0) => {
+                    self.session_grid.player_slot = Some(k);
+                    self.player_2144_slot = k;
+                }
+                Some(c) => {
+                    if let Some(e) = self.session_grid.ai.get_mut(c - 1) {
+                        e.1 = k;
+                    }
+                }
+                None => {}
+            }
+        }
+        if changed {
+            println!(
+                "grid: FUN_00425ad0 redoes the slots from list 6eacf8 - player in slot {:?} (position {})",
+                self.session_grid.player_slot,
+                n as i32 - self.player_2144_slot
+            );
+        }
+        changed
+    }
+
     /// The change of session kind (`DAT_006ea98c`): `RaceFrame` on leaving the engine screen
-    /// (`0x450d09..`), from qualifying to the race.
+    /// (`0x450d09..`), from qualifying to the race. The restart runs the new kind's variant with
+    /// its spacing: the starting places are redone here; the slots are redone by the restart from
+    /// list `6eacf8` ([`Race::slots_of_425ad0`]).
     pub fn change_session_kind(&mut self, kind: i32) {
         self.session.dat_6ea98c = kind;
         self.kind_raw_session = kind;
@@ -3857,6 +3955,9 @@ impl Race {
         else {
             return;
         };
+        if self.mesh_starts.is_none() {
+            self.mesh_starts = Some(self.start_positions());
+        }
         let height = self.grid_height;
         let ground = &self.player.ground;
         let y = simulation::road_height_in_ground(ground, point[0], point[2])
@@ -6103,9 +6204,12 @@ mod tests {
         assert!(three.ai.iter().all(|c| !c.car.far));
         let before = nine.start_positions();
         assert_ne!(before, three.start_positions(), "9 has another spacing (0x4844)");
+        assert_eq!(nine.mesh_starts(), before);
         nine.change_session_kind(3);
         assert_eq!(nine.session_grid.spacing, three.session_grid.spacing);
         assert_eq!(nine.start_positions(), three.start_positions());
+        // The meshes were baked on kind 9's places and are not rebuilt: the drawing undoes those.
+        assert_eq!(nine.mesh_starts(), before);
         assert_eq!(nine.player.initial_direction, three.player.initial_direction);
         nine.restart();
         assert_eq!(nine.player.initial_position, three.player.initial_position);
@@ -7329,6 +7433,34 @@ QUALIFY 2 300 3 3
         c.restart();
         assert_eq!(c.standings.position_2558, vec![0x7fff_ffff, 3, 0x7fff_ffff]);
         assert_eq!((c.radio.from_9fd6f4, c.radio.of_before_9fd6f8), (3, 3));
+    }
+
+    /// `FUN_00425ad0`: the restart takes the slots from list `6eacf8`. With nothing written by the
+    /// engine the front end order stays; with the qualifying ranking (reversed) the 1st starts
+    /// from the last slot (the pole); `-1` matches no car and that one stays where it was.
+    #[test]
+    fn the_restart_takes_the_slots_from_list_6eacf8() {
+        let mut c = ring_race(3);
+        c.player_index_in_table = 0;
+        c.car_name = "LMCAR02".into();
+        c.ai[0].model = "LMCAR31".into();
+        c.ai[1].model = "LMCAR45".into();
+        c.session_grid.player_slot = Some(0);
+        c.session_grid.ai = vec![(31, 1), (45, 2)];
+        c.player_2144_slot = 0;
+        assert!(!c.slots_of_425ad0(), "the front end order changes nothing");
+        // Qualifying is over: 31 on pole (last slot), the player 2nd, 45 3rd.
+        c.arrival.order_6eacf8[0] = Some(45);
+        c.arrival.order_6eacf8[1] = Some(2);
+        c.arrival.order_6eacf8[2] = Some(31);
+        assert!(c.slots_of_425ad0());
+        assert_eq!(c.session_grid.player_slot, Some(1));
+        assert_eq!(c.player_2144_slot, 1);
+        assert_eq!(c.session_grid.ai, vec![(31, 2), (45, 0)]);
+        // The `-1` of `0x472620` in the 1st entry: 45 no longer matches and keeps its slot.
+        c.arrival.order_6eacf8[0] = Some(u32::MAX);
+        assert!(!c.slots_of_425ad0());
+        assert_eq!(c.session_grid.ai, vec![(31, 2), (45, 0)]);
     }
 
     #[test]

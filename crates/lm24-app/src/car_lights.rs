@@ -210,17 +210,18 @@ pub fn light_world(pos_q6: [i32; 3], orient: &[i16; 9], local: [i16; 3]) -> Vec3
 }
 
 /// The quads of all lights of all cars.
+#[cfg(test)]
 pub fn lights_quads(
     lights: &[CarLight],
     headlights: &[HeadlightToDraw],
     camera_axes: &[i16; 9],
 ) -> Vec<LightQuad> {
-    lights_quads_with_noise(lights, headlights, camera_axes, &mut || 0)
+    lights_quads_with_noise(&|_| lights, headlights, camera_axes, &mut || 0)
 }
 
 /// [`lights_quads`] with the headlight noise: `noise()` is called once per drawn headlight.
-pub fn lights_quads_with_noise(
-    lights: &[CarLight],
+pub fn lights_quads_with_noise<'a>(
+    lights: &dyn Fn(usize) -> &'a [CarLight],
     headlights: &[HeadlightToDraw],
     camera_axes: &[i16; 9],
     noise: &mut dyn FnMut() -> u32,
@@ -228,7 +229,7 @@ pub fn lights_quads_with_noise(
     let mut v = Vec::new();
     for (car, f) in headlights.iter().enumerate().filter(|(_, f)| !f.hidden) {
         let dot = axis_product(&f.orient, camera_axes);
-        for l in lights {
+        for l in lights(car) {
             let (a, color, record) = match l.kind {
                 REAR_KIND => {
                     if !whole_light(l.pos[0], &f.body_damage[0..4], f.damage_on) {
@@ -572,6 +573,9 @@ pub fn car_lights(
     reserve.noise.0 = d.frame;
     let d = &mut *d;
     let mut last = reserve.noise.1;
+    // Each car's lights are its model's (`car+0x1fe8`).
+    let per_car: Vec<Vec<CarLight>> =
+        (0..d.headlights.len()).map(|n| d.car_lights(n).to_vec()).collect();
     let quads = match d.camera {
         Some(k) => {
             let rng = &mut d.frame_link.rng;
@@ -581,7 +585,8 @@ pub fn car_lights(
                 }
                 last
             };
-            lights_quads_with_noise(&d.lights, &d.headlights, &k.camera.axes, &mut draw)
+            let lights = |n: usize| per_car.get(n).map_or(&[][..], Vec::as_slice);
+            lights_quads_with_noise(&lights, &d.headlights, &k.camera.axes, &mut draw)
         }
         None => Vec::new(),
     };
@@ -747,7 +752,7 @@ pub fn lights_glows(
             } else {
                 c.ai.get(i - 1).is_some_and(|a| a.c_21c4)
             };
-            for b in glows_of_one_car(&d.lights, f, &k.camera.axes, (k4[0][1], k4[2][1]), covered) {
+            for b in glows_of_one_car(d.car_lights(i), f, &k.camera.axes, (k4[0][1], k4[2][1]), covered) {
                 let p = Vec3::from_array(b.point_u.map(|v| v as f32)) / 4096.0;
                 // `DAT_006c9f60 < depth`: not drawn before the near plane.
                 let prof = (p - eye).dot(front);
@@ -936,17 +941,17 @@ mod tests {
             number_5b4: 0x20,
             ..Default::default()
         };
-        let q = lights_quads_with_noise(&lights, &[f], &of_front, &mut || 0);
+        let q = lights_quads_with_noise(&|_| &lights[..], &[f], &of_front, &mut || 0);
         assert_eq!(q.len(), 1);
         assert_eq!(&q[0].color[..3], &[1.0, 1.0, 0.0]);
         let mut left = f;
         left.damage_on = true;
         left.body_damage[8] = 0x32;
-        assert!(lights_quads_with_noise(&lights, &[left], &of_front, &mut || 0).is_empty());
+        assert!(lights_quads_with_noise(&|_| &lights[..], &[left], &of_front, &mut || 0).is_empty());
         let mut only_behind = f;
         only_behind.damage_on = true;
         only_behind.body_damage[0] = 0x32;
-        assert_eq!(lights_quads_with_noise(&lights, &[only_behind], &of_front, &mut || 0).len(), 1);
+        assert_eq!(lights_quads_with_noise(&|_| &lights[..], &[only_behind], &of_front, &mut || 0).len(), 1);
     }
 
     #[test]
@@ -1003,14 +1008,14 @@ mod tests {
             ..Default::default()
         };
         let of_front = [0, 0, 0, 0, 0, 0, 0, 0, 0x1000];
-        let q = lights_quads_with_noise(&lights, &[f], &of_front, &mut || 10);
+        let q = lights_quads_with_noise(&|_| &lights[..], &[f], &of_front, &mut || 10);
         assert_eq!(q.len(), 1);
         let base = 100.0 / 4096.0 * SIZE_SCALE;
         assert!((q[0].half - 3.0 * base).abs() < 1e-6, "{}", q[0].half);
         assert!((q[0].color[3] - 190.0 / 255.0).abs() < 1e-3);
         assert_eq!(q[0].pull, HEADLIGHT_PULL);
         assert!(q[0].rotation.abs() < 1e-6);
-        let behind = lights_quads_with_noise(&lights, &[f], &CAM_BEHIND, &mut || 10);
+        let behind = lights_quads_with_noise(&|_| &lights[..], &[f], &CAM_BEHIND, &mut || 10);
         assert_eq!(behind[0].pull, PULL_TO_CAMERA);
         assert!((behind[0].half - base).abs() < 1e-6);
     }

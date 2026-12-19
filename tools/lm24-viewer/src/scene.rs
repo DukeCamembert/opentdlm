@@ -266,6 +266,7 @@ fn build(
             ("  smooth", r.smooth_faces.to_string()),
             ("  transparent", r.transparent_faces.to_string()),
             ("  skipped (duplicates)", r.skipped_faces.to_string()),
+            ("  flipped triangles (stored plane)", r.flipped_triangles.to_string()),
             ("Wheels (5 pieces each)", r.wheels.to_string()),
         ]);
     }

@@ -1611,10 +1611,11 @@ pub fn draw_june_ws(menus: &mut Menus, root: &Path) {
         Ok(b) => {
             let ws = lm24_data::ws::WeatherScript::from_bytes(&b);
             let weights: Vec<u32> = ws.conditions.iter().map(|c| c.start_chance).collect();
-            menus.game.draw_time_condition(&weights);
+            menus.game.draw_time_condition(&ws.conditions);
             println!(
-                "frontend_init: june.ws condition {} (weights {weights:?})",
-                menus.game.time_101ef40c_condition
+                "frontend_init: june.ws condition {} (weights {weights:?}), screen 16 icon {}",
+                menus.game.time_101ef40c_condition,
+                frontend::icon_16(&menus.game.june_ws_weather)
             );
         }
         Err(e) => println!("frontend_init: no june.ws ({e}); the condition stays 0"),
@@ -4466,6 +4467,9 @@ pub fn log_systems(app: &mut App) {
                 ),
                 // `FUN_00411020` and `FUN_00457810`: the headlights lighting the track.
                 crate::headlight_light::light_track
+                    .after(crate::frame_binding::frame_system),
+                // `FUN_0044fa50`: the lit windows and signs follow the hour.
+                crate::track_light::light_the_lit_pass
                     .after(crate::frame_binding::frame_system),
                 // `FUN_00457560`: the lens flare of the headlights of the camera's car.
                 crate::lens_reflection::headlight_reflection

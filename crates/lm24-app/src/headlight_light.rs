@@ -184,7 +184,7 @@ pub fn light_track(
             force,
         };
         if let Some(f) = d.headlights.get(from_camera).filter(|f| f.on) {
-            lit.push(is_lit(f, whole_headlights(&d.lights, f)));
+            lit.push(is_lit(f, whole_headlights(d.car_lights(from_camera), f)));
         }
         if all {
             let other = d.headlights.iter().enumerate().filter(|(i, f)| *i != from_camera && f.on);

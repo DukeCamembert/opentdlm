@@ -3287,7 +3287,6 @@ pub enum StripLabel {
 
 impl StripLabel {
     /// Table of the texts of the label by language.
-    #[cfg(test)]
     pub fn table(self) -> &'static [&'static str; 6] {
         match self {
             StripLabel::LapTime => &TIME_LABEL,
@@ -3298,7 +3297,6 @@ impl StripLabel {
     }
 
     /// Text in `language` (0..5, like `label`).
-    #[cfg(test)]
     pub fn text(self, language: u8) -> &'static str {
         label(self.table(), language)
     }
@@ -3432,6 +3430,12 @@ pub struct SessionDataToStrip {
     pub counter_4b06c0: i32,
     /// Counter `DAT_009fd6d4` kept from the previous frame.
     pub counter_009fd6d4: i32,
+    /// `J+0x208c/d/e` (`HudState::gates`): the gates already passed in this lap.
+    pub gates_208c_d_e: [bool; 3],
+    /// `DAT_004bd994` (the time at the last gate) and `DAT_004bc614` (the reference), the same as
+    /// the stopwatch's; `None` = the original's `-1`.
+    pub last_at_gate_4bd994: Option<u32>,
+    pub reference_4bc614: Option<u32>,
 }
 
 impl StripInput {
@@ -3443,7 +3447,7 @@ impl StripInput {
             j_2558: 0,
             j_5b4: d.player_nn,
             j_2078: d.lap_time,
-            j_208c_d_e: [true, false, false],
+            j_208c_d_e: d.gates_208c_d_e,
             times_004bc624: [d.record, d.record_splits[0], d.record_splits[1]],
             allowed_icon: true,
             flag_006c1a78: d.flag_006c1a78,
@@ -3455,8 +3459,8 @@ impl StripInput {
                 time_207c: 0,
             },
             counter_009fd6d4: d.counter_009fd6d4,
-            dat_004bd994: 0,
-            dat_004bc614: -1,
+            dat_004bd994: d.last_at_gate_4bd994.map_or(-1, |t| t as i32),
+            dat_004bc614: d.reference_4bc614.map_or(-1, |t| t as i32),
             pause: d.pause,
         }
     }
@@ -3538,15 +3542,16 @@ pub fn position_strip_is_time(e: &StripInput) -> StripOutput {
             Some(2),
         ));
         if let Some((label, i)) = strip_time_second(e.j_208c_d_e) {
-            // The alignment of the second pair is the default one: `None`.
-            v.push(el(StripContent::Label(label), 0x91, 7, f, None, None));
+            // Centred like the first pair: `Text_WriteTextShaddowCentreXRGB` and
+            // `FUN_0041a060(.., 2)` (`0x41bf8e..0x41c03a`).
+            v.push(el(StripContent::Label(label), 0x91, 7, f, None, Some(2)));
             v.push(el(
                 StripContent::Time(e.times_004bc624[i]),
                 0x91,
                 0x16,
                 f,
                 None,
-                None,
+                Some(2),
             ));
         }
         if e.flag_006c1a78 && e.car_004bc634_2534 > 1 {
@@ -3589,13 +3594,14 @@ pub fn position_strip_is_time(e: &StripInput) -> StripOutput {
     let mut c9fd6d4 = e.counter_009fd6d4;
     if c9fd6d4 > 0 {
         if visible_difference(c9fd6d4) && e.dat_004bc614 != -1 {
+            // `FUN_0041a2a0(0x6fb738, Cx, 0x5f, d, 0xff, 0, 0, 2)`: red, centred.
             v.push(el(
                 StripContent::Difference(e.dat_004bd994 - e.dat_004bc614),
                 0,
                 0x5f,
                 Some(StripFont::F6fb738),
-                None,
-                None,
+                Some(0),
+                Some(2),
             ));
         }
         if !e.pause {
@@ -3672,13 +3678,16 @@ pub fn player_strip_input(
     e
 }
 
-/// Translates the output of the strip into text commands, only what `stopwatch` does not draw: the
-/// position number and the icon.
+/// Translates the output of the strip into commands: **everything** `FUN_0041bdc0` draws. The
+/// stopwatch (`FUN_0041b8b0`) has a single caller, the Practice branch (`0x4082f0`): in the
+/// qualifyings the strip is the only one drawing the labels, the times and the difference. The
+/// icon goes out as [`HudController::Icon`]. The colour is RGB `(0xff, colour, 0)` (no colour =
+/// white).
 pub fn strip_to_controls(
     elements: &[StripElement],
-    highlighted_branch: bool,
     cx: i32,
     track_6eac30: i32,
+    language: u8,
 ) -> Vec<HudController> {
     let font = |f: Option<StripFont>| match f {
         Some(StripFont::F6fb734) => HudFont::Arrows,
@@ -3699,17 +3708,16 @@ pub fn strip_to_controls(
     };
     elements
         .iter()
-        .filter_map(|e| match e.content {
-            StripContent::Position { value, .. } => Some(text(e, value.to_string())),
-            StripContent::Icon { car_5b4 } => Some(HudController::Icon {
+        .map(|e| match e.content {
+            StripContent::Position { value, .. } => text(e, value.to_string()),
+            StripContent::Icon { car_5b4 } => HudController::Icon {
                 nn: car_5b4,
                 x: cx + e.x,
                 y: e.y,
-            }),
-            StripContent::Time(t) if highlighted_branch => {
-                Some(text(e, time_text(u32::try_from(t).ok(), track_6eac30)))
-            }
-            _ => None,
+            },
+            StripContent::Label(l) => text(e, l.text(language).to_string()),
+            StripContent::Time(t) => text(e, time_41a060(t, track_6eac30)),
+            StripContent::Difference(d) => text(e, difference_41a2a0(d, track_6eac30)),
         })
         .collect()
 }
@@ -3756,7 +3764,8 @@ mod position_strip_time {
     fn colors_and_strip_centered_are_from_original() {
         let color_and_alignment = |e: &StripInput, highlighted: bool| {
             let s = position_strip_is_time(e);
-            strip_to_controls(&s.elements, highlighted, 320, 1)
+            let _ = highlighted;
+            strip_to_controls(&s.elements, 320, 1, 0)
                 .into_iter()
                 .filter_map(|c| match c {
                     HudController::Text { color, alignment, .. } => Some((color, alignment)),
@@ -3765,8 +3774,15 @@ mod position_strip_time {
                 .collect::<Vec<_>>()
         };
         let mut e = base();
-        // Branch 0: only the position (the rest belongs to the timer), yellow and centred.
-        assert_eq!(color_and_alignment(&e, false), [((0xff, 0xff, 0), Align::Center)]);
+        // Branch 0: the position yellow; the labels and times white; the difference red. All
+        // centred (`Text_WriteTextShaddowCentreXRGB`, `FUN_0041a060/0041a2a0(.., 2)`).
+        let white = ((0xff, 0xff, 0xff), Align::Center);
+        let branch_0 = color_and_alignment(&e, false);
+        assert_eq!(branch_0[0], ((0xff, 0xff, 0), Align::Center));
+        assert!(branch_0[1..branch_0.len() - 1].iter().all(|c| *c == white), "{branch_0:?}");
+        if e.counter_009fd6d4 > 0 && e.dat_004bc614 != -1 {
+            assert_eq!(branch_0.last(), Some(&((0xff, 0, 0), Align::Center)));
+        }
         // Branch of the highlighted car: another car is yellow; the player is (0xff, 0x32, 0).
         e.counter_4b06c0 = 5;
         assert_eq!(color_and_alignment(&e, true), [((0xff, 0xff, 0), Align::Center); 2]);
@@ -3787,6 +3803,9 @@ mod position_strip_time {
             pause: false,
             counter_4b06c0: 0,
             counter_009fd6d4: 0,
+            gates_208c_d_e: [true, false, false],
+            last_at_gate_4bd994: None,
+            reference_4bc614: None,
         };
         let e = player_strip_input(&d, PLAYER_ALONE_POSITION, CarInHighlight::player(PLAYER_ALONE_POSITION));
         assert_eq!((e.j_2558, e.highlighted.position_2558), (1, 1));
@@ -3794,7 +3813,7 @@ mod position_strip_time {
     }
 
     #[test]
-    fn highlighted_branch_draws_position_and_time_without_duplicate_stopwatch() {
+    fn the_strip_draws_everything_the_original_draws() {
         let mut d = SessionDataToStrip {
             lap_time: 0,
             record: 0,
@@ -3806,24 +3825,43 @@ mod position_strip_time {
             pause: false,
             counter_4b06c0: 7,
             counter_009fd6d4: 0,
+            gates_208c_d_e: [true, false, false],
+            last_at_gate_4bd994: None,
+            reference_4bc614: None,
         };
         let e = player_strip_input(&d, PLAYER_ALONE_POSITION, CarInHighlight::player(PLAYER_ALONE_POSITION));
         let s = position_strip_is_time(&e);
         assert_eq!(s.counter_4b06c0, 6);
-        let c = strip_to_controls(&s.elements, true, 320, 1);
+        let c = strip_to_controls(&s.elements, 320, 1, 0);
         // Position, icon (`FUN_004133e0(Cx - 0x82, 6, +0x5b4)`) and time.
         assert_eq!(c.len(), 3);
         assert!(
             matches!(&c[0], HudController::Text { x, text, .. } if *x == 320 - 0xb4 && text == "1")
         );
         assert_eq!(c[1], HudController::Icon { nn: 0, x: 320 - 0x82, y: 6 });
-        // Branch 0: only the icon of the player (`DAT_006c9530 == 0`); labels and times belong to
-        // the timer.
+        // Branch 0, in qualifying before the 1st lap (no `J+0x24f0`, no number): the icon, TIME
+        // and the lap time, and the 2nd pair (no gate passed: label `0x70e110` and
+        // `DAT_004bc628`). The stopwatch does not run in the qualifyings: it is all the strip's.
         d.counter_4b06c0 = 0;
-        let s = position_strip_is_time(&player_strip_input(&d, PLAYER_ALONE_POSITION, CarInHighlight::player(PLAYER_ALONE_POSITION)));
+        let mut e = player_strip_input(&d, PLAYER_ALONE_POSITION, CarInHighlight::player(PLAYER_ALONE_POSITION));
+        e.j_208c_d_e = [false; 3];
+        let c = strip_to_controls(&position_strip_is_time(&e).elements, 320, 1, 0);
+        assert_eq!(c[0], HudController::Icon { nn: 2, x: 320 - 0x82, y: 6 });
+        let texts: Vec<(i32, i32, &str)> = c[1..]
+            .iter()
+            .filter_map(|c| match c {
+                HudController::Text { x, y, text, .. } => Some((*x - 320, *y, text.as_str())),
+                _ => None,
+            })
+            .collect();
         assert_eq!(
-            strip_to_controls(&s.elements, false, 320, 1),
-            [HudController::Icon { nn: 2, x: 320 - 0x82, y: 6 }]
+            texts,
+            [
+                (0x37, 7, StripLabel::LapTime.text(0)),
+                (0x37, 0x16, "0:00.00"),
+                (0x91, 7, StripLabel::TimeSecondWithoutGate.text(0)),
+                (0x91, 0x16, "-:--.--"),
+            ]
         );
     }
 
@@ -3893,6 +3931,9 @@ mod position_strip_time {
             pause: true,
             counter_4b06c0: 5,
             counter_009fd6d4: 8,
+            gates_208c_d_e: [true, true, false],
+            last_at_gate_4bd994: Some(1500),
+            reference_4bc614: None,
         }
     }
 
@@ -3909,13 +3950,14 @@ mod position_strip_time {
     }
 
     #[test]
-    fn from_session_uses_neutral_documented() {
+    fn from_session_takes_the_gates_and_the_difference_from_the_hud() {
         let e = StripInput::from_session(&data());
         assert_eq!(e.j_24f0, 777);
-        assert_eq!((e.j_2558, e.j_5b4, e.dat_004bd994), (0, 2, 0));
+        assert_eq!((e.j_2558, e.j_5b4), (0, 2));
         assert!(e.allowed_icon);
-        assert_eq!(e.j_208c_d_e, [true, false, false]);
-        assert_eq!(e.dat_004bc614, -1);
+        // `J+0x208c/d/e` and `DAT_004bd994/4bc614` from the HUD state (`None` = the original's `-1`).
+        assert_eq!(e.j_208c_d_e, [true, true, false]);
+        assert_eq!((e.dat_004bd994, e.dat_004bc614), (1500, -1));
         assert_eq!(
             e.highlighted,
             CarInHighlight {
@@ -3925,8 +3967,8 @@ mod position_strip_time {
                 time_207c: 0,
             }
         );
-        // no second time (`strip_time_second([true,false,false])` = None)
-        assert_eq!(strip_time_second(e.j_208c_d_e), None);
+        // Gates 1 and 2 passed, the finish not: the 2nd pair is gate 2's (`0x70e210`, `DAT_004bc62c`).
+        assert_eq!(strip_time_second(e.j_208c_d_e), Some((StripLabel::TimeSecondGate2, 2)));
     }
 
     #[test]
@@ -3938,13 +3980,13 @@ mod position_strip_time {
             .elements
             .iter()
             .any(|el| el.content == StripContent::Time(4321)));
-        // With a best lap (`J+0x24f0 != -1`): number + icon (`DAT_006c9530 == 0`) + label + lap
-        // time.
-        assert_eq!(s.elements.len(), 4);
+        // With a best lap (`J+0x24f0 != -1`): number + icon (`DAT_006c9530 == 0`) + label and lap
+        // time + the 2nd pair (gate 2); no difference (`DAT_004bc614 = -1`).
+        assert_eq!(s.elements.len(), 6);
         // Without a best lap yet: the number goes, the icon stays.
         d.player_best = -1;
         let s = position_strip_is_time(&StripInput::from_session(&d));
-        assert_eq!(s.elements.len(), 3);
+        assert_eq!(s.elements.len(), 5);
         assert!(matches!(s.elements[0].content, StripContent::Icon { .. }));
     }
 

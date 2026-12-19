@@ -52,6 +52,12 @@ pub struct CellColor {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Darken;
 
+/// The materials of the **track's 2nd pass** (`Pass::Lit`: the lit windows and signs). The
+/// original draws it every frame with `SetAlpha(1, 0x6c9c7c)` (`FUN_0044fa50`
+/// `0x44fe87..0x44feb6`), only with `0x6c9c7c > 0`: the app sets their alpha every frame.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct LitPassMaterials(pub Vec<Handle<StandardMaterial>>);
+
 /// Materials of the [`Darken`] meshes (the app applies `0x6fd404`) and each cell's box in u.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct MaterialsThatDarken(
@@ -134,6 +140,8 @@ pub struct Summary {
     pub paint_faces: usize,
     /// How many body faces were skipped as duplicate geometry.
     pub skipped_faces: usize,
+    /// How many car triangles had the winding opposite to the stored normal and were flipped.
+    pub flipped_triangles: usize,
     /// How many car faces belong to smooth groups (`DrawPrim` without texture, colour per vertex).
     pub smooth_faces: usize,
     /// How many car faces belong to transparent groups (`SetAlpha(1, 0x80)`).
@@ -352,6 +360,13 @@ pub fn draw(
         })
         .collect();
     commands.insert_resource(MaterialsThatDarken(that_darken, boxes, opaque_panels));
+    commands.insert_resource(LitPassMaterials(
+        track_materials
+            .iter()
+            .filter(|(k, _)| k.2 == 2)
+            .map(|(_, m)| m.clone())
+            .collect(),
+    ));
 
     // Car body: faces grouped by texture, already in world space. Step 1: collect the keys of the
     // triangles that come textured (not index 0). `BODY` has duplicate geometry (in `LMCAR01`, 92
@@ -500,8 +515,25 @@ pub fn draw(
                         }
                     }
                 }
-                let idx = if smooth { [t.color_index; 3] } else { t.color_indices };
-                let face_colors = if smooth { Some([d.color; 3]) } else { face_colors };
+                let mut idx = if smooth { [t.color_index; 3] } else { t.color_indices };
+                let mut face_colors = if smooth { Some([d.color; 3]) } else { face_colors };
+                // **The visible side is the one of the stored plane**, not of the winding:
+                // `CullModelGroups` (`0x459f20`) hides the face by the dot product of the camera
+                // with the **stored** normal (`+4/+6/+8`, minus `+10`). In 74 triangles of 26 cars
+                // (all the Porsche 993 GT2) the winding points against that normal, and the board's
+                // cull showed the wrong side (black triangles on the LMCAR40 wing, faces 83 and
+                // 86). On those, corners 1 and 2 are swapped.
+                let (mut vs, mut uvs, mut vertices) = (vs, t.uvs, t.vertices);
+                if opposite_winding(t.positions, face.triangle.normal) {
+                    vs.swap(1, 2);
+                    uvs.swap(1, 2);
+                    vertices.swap(1, 2);
+                    idx.swap(1, 2);
+                    if let Some(c) = face_colors.as_mut() {
+                        c.swap(1, 2);
+                    }
+                    summary.flipped_triangles += 1;
+                }
                 if g.axes.is_none() {
                     // The linear part of `in_world`: the world vector of a step of 1 in the model's
                     // `x` and `z` (`/4096`, the `vertex_f32` scale). Used to dent the mesh.
@@ -512,7 +544,7 @@ pub fn draw(
                     };
                     g.axes = Some((d([1.0 / 4096.0, 0.0, 0.0]), d([0.0, 0.0, 1.0 / 4096.0])));
                 }
-                g.push_face(vs, t.uvs, face_colors, idx, t.vertices);
+                g.push_face(vs, uvs, face_colors, idx, vertices);
                 drawn = true;
             }
             if drawn {
@@ -1279,6 +1311,15 @@ fn tri_key(v: [[f32; 3]; 3]) -> Key {
         .collect();
     c.sort();
     [c[0], c[1], c[2]]
+}
+
+/// Does the triangle's winding (`(v1-v0)x(v2-v0)`, in model space) point **against** the face's
+/// stored normal? (The `CullModelGroups` normal.)
+fn opposite_winding(p: [[f32; 3]; 3], normal: [f32; 3]) -> bool {
+    let a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+    let b = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+    let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    n[0] * normal[0] + n[1] * normal[1] + n[2] * normal[2] < 0.0
 }
 
 /// The texture index of an answer: `Some` when resolved, `None` when dark or not proven. Only

@@ -415,7 +415,7 @@ pub fn scene_16(menus: &Menus, strip: i32) -> Vec<Element> {
     let j = &menus.game;
     let mut v = vec![
         Element::Sprite {
-            name: frontend::icon_16(j.weather),
+            name: frontend::icon_16(&j.june_ws_weather),
             without_black: false,
             x: 83,
             y: 200,
@@ -721,9 +721,9 @@ pub fn draw_select_track(
         }
         if no_16 {
             println!(
-                "le mans track: weather {} icon {} line {}",
-                weather,
-                frontend::icon_16(weather),
+                "le mans track: june.ws condition {} icon {} line {}",
+                j.time_101ef40c_condition,
+                frontend::icon_16(&j.june_ws_weather),
                 now.3
             );
         } else if no_40 {
@@ -1270,24 +1270,32 @@ mod tests {
     }
 
     #[test]
-    fn icon_16_does_not_use_hour() {
+    fn icon_16_comes_from_the_june_ws_condition() {
         let mut m = Menus::default();
         m.go_to(frontend::LE_MANS_TRACK);
         m.game.day_hour = 0;
+        // The other modes' weather does not count: only the drawn condition (rain with density
+        // 0x4b0).
         m.game.weather = 0;
+        m.game.june_ws_weather = frontend::JuneWsWeather {
+            rain: 1,
+            fog: 1,
+            lightning: 0,
+            fog_distance: 4.0,
+            rain_density: 0x4b0,
+        };
         let c = scene_16(&m, 0);
         assert!(matches!(
             &c[0],
             Element::Sprite {
-                name: "sun.f24",
+                name: "sp1.f24",
                 x: 83,
                 y: 200,
                 ..
             }
         ));
-        assert_eq!(frontend::icon_16(1), "rain.f24");
-        assert_eq!(frontend::icon_16(2), "fog.f24");
-        assert_eq!(frontend::icon_16(3), "storm.f24");
+        m.game.june_ws_weather = frontend::JuneWsWeather::default();
+        assert!(matches!(&scene_16(&m, 0)[0], Element::Sprite { name: "sun.f24", .. }));
     }
 
     #[test]

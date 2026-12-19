@@ -76,6 +76,9 @@ pub struct FrameDrawing {
     pub headlights: Vec<HeadlightToDraw>,
     /// The lights (`GLARE` of the `.ls`) of the car model.
     pub lights: Vec<crate::car_lights::CarLight>,
+    /// The lights of each opponent (car `k + 1`), from its own model; `None` = no pieces (the
+    /// player's mesh and lights).
+    pub ai_lights: Vec<Option<Vec<crate::car_lights::CarLight>>>,
     /// The collision sparks (`FUN_004031c0`): one line per live spark, in u.
     pub sparks: Vec<lm24_engine::sparks::SparkLine>,
     /// The camera cut in this frame (`DAT_006fd414`, before `RaceRender` clears it).
@@ -124,6 +127,14 @@ impl FrameDrawing {
     }
 
     /// Car `n` (`0` = the player) is in [`Self::hidden_cars`].
+    /// The lights of car `n` (`0` = the player, `k + 1` = opponent `k`).
+    pub fn car_lights(&self, n: usize) -> &[crate::car_lights::CarLight] {
+        match n.checked_sub(1).and_then(|k| self.ai_lights.get(k)) {
+            Some(Some(l)) => l,
+            _ => &self.lights,
+        }
+    }
+
     pub fn this_hidden(&self, n: usize) -> bool {
         self.hidden_cars.contains(&n)
     }
@@ -202,6 +213,7 @@ impl FrameDrawing {
             smoke: Vec::new(),
             headlights: Vec::new(),
             lights: Vec::new(),
+            ai_lights: Vec::new(),
             sparks: Vec::new(),
             cut_in_this_frame: false,
             covered: Vec::new(),
@@ -389,11 +401,22 @@ pub fn apply_summary(
     >,
     sky: Query<(&MeshMaterial3d<StandardMaterial>, Has<SkyBackground>), With<SkyScale>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut previous_count: Local<Option<(usize, usize, usize)>>,
 ) {
     let Some(d) = drawing else {
         return;
     };
     let r = &d.last;
+    // Instrument (the race without cars after qualifying): says when the number of cars with a
+    // model in the scene, of car entities or of hidden cars changes.
+    let now = (r.visible_cars.len(), cars.iter().count(), d.hidden_cars.len());
+    if *previous_count != Some(now) {
+        println!(
+            "drawing: {} cars with a model in the scene, {} car entities, {} hidden (frame {})",
+            now.0, now.1, now.2, d.frame
+        );
+        *previous_count = Some(now);
+    }
     // `DrawSky`: the bands multiplied by the clear colour (`0x6fd95f`), the background by
     // `0x6fd95c`.
     if let (Some(a), Some(mut materials)) = (r.environment, materials) {
@@ -494,6 +517,22 @@ pub(crate) mod tests {
             axes: [0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000],
             ..Default::default()
         }
+    }
+
+    /// Each car has its model's lights (`car+0x1fe8`); an opponent without pieces keeps the
+    /// player's (it is drawn with that mesh) and a model without `GLARE` has none.
+    #[test]
+    fn the_lights_are_each_car_models() {
+        use crate::car_lights::CarLight;
+        let mut f = FrameDrawing::with_data(test_scene(), TrackData::default());
+        let light = |x| CarLight { kind: 1, pos: [x, 0, 0], size: 1 };
+        f.lights = vec![light(1)];
+        f.ai_lights = vec![Some(vec![light(2), light(3)]), None, Some(Vec::new())];
+        assert_eq!(f.car_lights(0), &[light(1)]);
+        assert_eq!(f.car_lights(1), &[light(2), light(3)]);
+        assert_eq!(f.car_lights(2), &[light(1)]);
+        assert!(f.car_lights(3).is_empty());
+        assert_eq!(f.car_lights(9), &[light(1)]);
     }
 
     #[test]

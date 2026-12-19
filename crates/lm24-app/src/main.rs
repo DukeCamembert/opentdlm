@@ -837,6 +837,13 @@ fn mount_scene(
             )
         })
         .collect();
+    // The name and mesh of each opponent, for its lights (`GLARE`) once the race becomes a
+    // resource.
+    let ai_models: Vec<Option<(String, std::sync::Arc<lm24_engine::car::Car>)>> = race
+        .ai
+        .iter()
+        .map(|i| i.pieces.as_ref().map(|p| (p.name.clone(), p.car.clone())))
+        .collect();
     // The mesh of each opponent (the `+0x554` of its `CAR LMCARnn`); without pieces, that of the
     // player.
     let ai_meshes: Vec<Option<std::sync::Arc<lm24_engine::car::Car>>> = race
@@ -1137,7 +1144,20 @@ fn mount_scene(
         );
     }
 
-    let scene = render::mount(&world, &textures, &cars, darkness, &passes);
+    let mut scene = render::mount(&world, &textures, &cars, darkness, &passes);
+    // The track's 2nd pass (the lit windows and signs) runs every frame with alpha `0x6c9c7c`
+    // (`FUN_0044fa50` `0x44fe0b`): the scene is built once, so it always goes in and
+    // `track_light::light_the_lit_pass` follows the hour. Built by day, the scene does not carry
+    // it: it is taken from a dark build (the track only).
+    if darkness == 0 {
+        let night = render::mount(&world, &textures, &[], 0xff, &passes);
+        scene.drawables.extend(
+            night
+                .drawables
+                .into_iter()
+                .filter(|d| d.pass == render::Pass::Lit),
+        );
+    }
     // The drawables go through the filter of the primitives of the drawing.
     let base_scene = scene.clone();
     let scene = {
@@ -1372,33 +1392,50 @@ fn mount_scene(
                 d.link.data_track.crowd.iter().map(Vec::len).sum::<usize>()
             );
         }
-        // The lights of the car (`GLARE` of `lmcars.ls`, model = the chosen car).
+        // The lights of each car (`GLARE` of `lmcars.ls` for its model, `car+0x1fe8` in
+        // `FUN_004044c0`) with the position interpolated in the body mesh `bounds`.
         if let Some(c) = &car {
             let ls = lm24_core::game_dir::data_dir(&game.runtime.root)
                 .join("lmcars")
                 .join("lmcars.ls");
             if let Ok(ls) = lm24_data::ls::LevelScript::open(&ls) {
                 let map = lm24_data::car_lights::lights_per_model(&ls);
-                if let Some(g) = map.get(&car_name.to_ascii_uppercase()) {
-                    // The box recentred like the drawn body (`FUN_004551e0`).
-                    let mut b = c.mesh.bounds;
-                    if let Some((sy, sz)) =
-                        simulation::recenter_from_drawing(&game.runtime.root, &car_name, c)
-                    {
-                        for (k, s) in [(2, sy), (3, sy), (4, sz), (5, sz)] {
-                            b[k] = (i32::from(b[k]) - s) as i16;
-                        }
-                    }
-                    d.lights = car_lights::model_lights(g, b);
-                }
+                let root = &game.runtime.root;
+                d.lights = drawn_model_lights(root, &map, &car_name, c);
+                // An opponent without pieces is drawn with the player's mesh: it keeps its lights.
+                d.ai_lights = ai_models
+                    .iter()
+                    .map(|m| m.as_ref().map(|(name, mesh)| drawn_model_lights(root, &map, name, mesh)))
+                    .collect();
             }
             println!(
-                "car lights (GLARE): {} for {car_name}",
-                d.lights.len()
+                "car lights (GLARE): {} for {car_name}; opponents {:?}",
+                d.lights.len(),
+                d.ai_lights.iter().map(|l| l.as_ref().map(Vec::len)).collect::<Vec<_>>()
             );
         }
         commands.insert_resource(d);
     }
+}
+
+/// The lights (`GLARE`) of model `name` in the mesh box recentred like the drawn body
+/// (`FUN_004551e0`). Without `GLARE` for the model, none.
+fn drawn_model_lights(
+    root: &std::path::Path,
+    map: &std::collections::BTreeMap<String, Vec<lm24_data::car_lights::GlareLight>>,
+    name: &str,
+    c: &lm24_engine::car::Car,
+) -> Vec<car_lights::CarLight> {
+    let Some(g) = map.get(&name.to_ascii_uppercase()) else {
+        return Vec::new();
+    };
+    let mut b = c.mesh.bounds;
+    if let Some((sy, sz)) = simulation::recenter_from_drawing(root, name, c) {
+        for (k, s) in [(2, sy), (3, sy), (4, sz), (5, sz)] {
+            b[k] = (i32::from(b[k]) - s) as i16;
+        }
+    }
+    car_lights::model_lights(g, b)
 }
 
 /// The LOD of the car per frame: the decision of `PrepareObjectModel` (`0x45d620`), from the depth
@@ -1638,7 +1675,7 @@ fn car_follows_simulation(
         let d = race.0.initial_direction;
         d[0].atan2(d[1])
     };
-    let starts = race.0.start_positions();
+    let starts = race.0.mesh_starts();
     for (from, mut t) in &mut cars {
         let i = from.0;
         let (p, orient) = if i == 0 {
@@ -1661,7 +1698,7 @@ fn car_follows_simulation(
     // Logs the 1st frame in which the meshes move.
     if !*already_logged && race.0.steps > 0 {
         *already_logged = true;
-        let starts = race.0.start_positions();
+        let starts = race.0.mesh_starts();
         for (i, d) in race.0.cars_to_draw().iter().enumerate() {
             let p = if d.is_player {
                 race.0.player.world_position()
@@ -1745,7 +1782,7 @@ fn car_mesh_affine(c: &race::Race, i: usize) -> Option<bevy::math::Affine3A> {
         (a.world_position(), a.car.orient)
     };
     let yaw0 = c.initial_direction[0].atan2(c.initial_direction[1]);
-    let start = *c.start_positions().get(i)?;
+    let start = *c.mesh_starts().get(i)?;
     let d = Vec3::from(c.drawing_deviation_of(i));
     let mc = orient_matrix(&orient);
     let p = Vec3::from(pos) + mc * d;
@@ -1784,7 +1821,7 @@ fn transform_from_mesh_with_matrix(
 
 /// The pose in which the mesh of car `i` is baked: `initial_position` with the yaw-only matrix.
 fn drawing_reference_pose(c: &race::Race, i: usize) -> lm24_engine::car::InWorld {
-    let origin = c.start_positions()[i];
+    let origin = c.mesh_starts()[i];
     let rest = simulation::car_in_rest(origin, c.initial_direction);
     lm24_engine::car::InWorld {
         origin,
@@ -1831,7 +1868,7 @@ fn identify_drawn_cars(
     if entities.is_empty() {
         return;
     }
-    let mut targets = race.0.start_positions();
+    let mut targets = race.0.mesh_starts();
     // Without a player car (the demonstration) `0` is not a drawn car.
     if race.0.without_player() {
         targets[0] = [f32::INFINITY; 3];

@@ -624,6 +624,10 @@ impl FrameEffects for AppEffects<'_> {
     }
     fn frame_count(&mut self) {
         self.output.frame_count += 1; // `count` e do `FrameState`
+        // `INC [0x4bcf64]` (`0x450ec9`): the request only comes with kind 5 and without the
+        // formation lap (`6c15c4`), stopped (`706254`) and pause (`706255`) (`0x450ea9..0x450ec7`).
+        // It is the only place where the 24 Hours clock moves.
+        self.drawing.frame_link.frames += 1;
     }
 
     fn call_function(&mut self, address: u32) {
@@ -632,10 +636,8 @@ impl FrameEffects for AppEffects<'_> {
             f::CLOCK => {
                 let n = self.drawing.frame_link.frames;
                 let r = self.drawing.frame_link.clock_step(n, true);
-                // +1 per `RaceFrame`, neither in pause nor in the formation lap (`0x450eae`).
-                if !self.race.dat_6c15c4 {
-                    self.drawing.frame_link.advance_counter();
-                }
+                // `0x4bcf64` already moved in this frame's `FrameCount` (with the gates of
+                // `0x450eae`); here it is only read. Before, it moved here ignoring the pause.
                 // `CarGateHit` reads `0x4bcf64` at gate 3 (the end by time, `0x47cbfb`).
                 self.race.player.laps.cfg.race_time_elapsed = self.drawing.frame_link.frames;
                 // `DAT_007062e0`: `FUN_0042b2d0` (the tyre) reads the hour of this frame.
@@ -962,6 +964,15 @@ impl FrameEffects for AppEffects<'_> {
         self.lend_generators();
         // `CarBuildPose*` reads the cut `0x6fd414` at the `+0x550` gate.
         self.race.player.cut_6fd414 = self.drawing.frame_link.cut_6fd414;
+        // `AiDrive` `0x42df5b..0x42df63`: each AI car (not `DAT_004bd988`) starts with
+        // `(*0x6c79b0)()` = `FUN_00402420` (`FUN_0041e570` `0x4202c4`), the headlights of the whole
+        // AI from light `0x6fd79c`, the rain and the fog. The two conditions (off/on) exclude each
+        // other, so running it once per step gives the same as once per car.
+        if !self.race.ai.is_empty() && !self.race.replay_4bc816 {
+            if let Some(f) = self.branches.replay_effects.headlights.as_mut() {
+                f.step_ai();
+            }
+        }
         simulation_binding::call_with(self.race, 1);
         self.race.ffb_step();
         if self.blind_steps > 0 {
@@ -1320,6 +1331,21 @@ pub fn run_frame(
     // (`0x4668a0`).
     if state.session_kind != kind_before {
         fx.race.change_session_kind(state.session_kind);
+        // The original has a single `DAT_006ea98c`; the rewrite has copies. The branches (the
+        // opening, the pit, the HUD) switch to the new kind too; `RaceSession` follows them at the
+        // end of the cycle.
+        fx.branches.session_kind = state.session_kind;
+        // The day clock (`FUN_004669e0`) reads `6ea98c` every frame: with 11 the counter stays 0
+        // (`SESSION_CLOCK_FROZEN`, the hour stopped) and with 5 the hour moves. The copy stayed at
+        // 11 and the 24 Hours after qualifying stayed stuck at the base hour.
+        fx.drawing.frame_link.cfg.kind = state.session_kind;
+        fx.drawing.frame_link.input.kind = state.session_kind;
+        // And the opening of the new kind (`DAT_004a939c`: the restart's `FUN_004235d0` writes 1
+        // and the kind's init changes it to 2 on 0/1/2/9/10/11): from 9/10/11 (2, the orbit) to
+        // 3/4/5 (1, the pass along the grid). The restart that follows (`0x4668a0`) arms it.
+        if fx.branches.opening != 0 {
+            fx.branches.opening = lr::opening_kind(state.session_kind);
+        }
     }
     fx.frame_pause = state.pause;
     fx.camera_kind_26e4 = state.kind_current_camera;
@@ -1468,7 +1494,7 @@ pub(crate) struct FrameResources<'w, 's> {
     input: Option<Res<'w, FrameInput>>,
     screen: Option<ResMut<'w, ScreenState>>,
     sound: Option<ResMut<'w, crate::AppSound>>,
-    session: Option<Res<'w, RaceSession>>,
+    session: Option<ResMut<'w, RaceSession>>,
     view: Option<ResMut<'w, crate::View>>,
     game: Option<ResMut<'w, crate::Game>>,
     phase: Option<ResMut<'w, crate::menus::Phase>>,
@@ -2010,6 +2036,14 @@ pub(crate) fn frame_system(
         record.last = list;
         record.music.extend(output.music.iter().copied());
         record.output = output;
+    }
+    // The 9/10/11 -> 3/4/5 switch when leaving the engine screen (`0x450d09..0x450d22`) is already
+    // in the branches; `RaceSession` (read by the HUD, the commentator and the strip) follows.
+    if let Some(s) = r.session.as_deref_mut() {
+        if s.session_kind != branches.session_kind && branches.session_kind != 0 {
+            println!("session: the kind goes from {} to {} (DAT_006ea98c)", s.session_kind, branches.session_kind);
+            s.session_kind = branches.session_kind;
+        }
     }
     // `LM24_AUTO_FINISH_AI=1` (for checking, not in the original): the AI drives from the start.
     if std::env::var_os("LM24_AUTO_FINISH_AI").is_some() && !race.ai_drives_player {

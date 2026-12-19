@@ -180,6 +180,13 @@ pub struct HudState {
     splits: RecordSplits,
     /// `DAT_004b06c0` kept between frames (only advances with `POSITION_ON_STRIP`).
     counter_4b06c0: i32,
+    /// The `0x6fd860` (the drawing counter) of the last strip: `FUN_0041bdc0` runs once per
+    /// `RaceFrame` (30 per second), and this system once per Bevy cycle (60 to 240).
+    last_strip_frame: i64,
+    /// The `0x6fd860` of the last 24 Hours overlay and what it drew: `FUN_0041a510` runs once per
+    /// `RaceFrame`; screen frames without a new `RaceFrame` repeat it.
+    last_overlay_frame: i64,
+    overlay_controls: Vec<crate::race_hud::HudController>,
     /// `DAT_006c1a78`: 1 in the `CarGateHit` of the player (0x47c9ac), 0 in `FUN_0042baa0` at the
     /// start of each `RaceFrame`.
     flag_6c1a78: bool,
@@ -2137,19 +2144,39 @@ pub fn draw_race_hud(
             pause,
             counter_4b06c0: state.counter_4b06c0,
             counter_009fd6d4: state.panel.timer as i32,
+            gates_208c_d_e: state.gates,
+            last_at_gate_4bd994: state.last_in_gate,
+            reference_4bc614: state.reference,
         };
-        let output = crate::race_hud::position_strip_is_time(
-            &crate::race_hud::player_strip_input(
-                &data,
-                race.0.player_position(),
-                race.0.car_in_highlight(),
-            ),
+        let input = crate::race_hud::player_strip_input(
+            &data,
+            race.0.player_position(),
+            race.0.car_in_highlight(),
         );
+        let mut output = crate::race_hud::position_strip_is_time(&input);
+        // `DAT_004b06c0` (the 100 frames of the highlighted car) goes down once per `RaceFrame`:
+        // with no new frame since the last strip it stays; with several, it goes down for each
+        // (the strip ran too fast to read).
+        let now = drawing.as_deref().map_or(0, |d| d.frame);
+        let frames = match now - state.last_strip_frame {
+            0 => 0,
+            d if d > 0 => d.min(1000),
+            // The restart sets `0x6fd860` to 0.
+            _ => 1,
+        };
+        state.last_strip_frame = now;
+        let mut counter = if frames == 0 { state.counter_4b06c0 } else { output.counter_4b06c0 };
+        for _ in 1..frames {
+            let e = crate::race_hud::StripInput { counter_4b06c0: counter, ..input };
+            output = crate::race_hud::position_strip_is_time(&e);
+            counter = output.counter_4b06c0;
+        }
+        output.counter_4b06c0 = counter;
         cmds.extend(crate::race_hud::strip_to_controls(
             &output.elements,
-            state.counter_4b06c0 != 0,
             canvas.cx,
             track_6eac30,
+            language,
         ));
         new_counter_4b06c0 = output.counter_4b06c0;
     }
@@ -2281,11 +2308,27 @@ pub fn draw_race_hud(
             track_6eac30,
             width_8,
         };
-        let r = crate::overlay_24h::overlay(&mut state.overlay, &e, &name, &width);
-        if r.read_6c1a98 {
-            state.read_6c1a98 = s.counter_6c1a98;
+        // `FUN_0041a510` runs in `FUN_0041d5e0`, once per `RaceFrame` (the 2 px slide, `4b05c8`
+        // and the pages): with no new frame since the last one it repeats the drawing; with
+        // several, it runs for each (the top bars ran too fast).
+        let now = drawing.as_deref().map_or(0, |d| d.frame);
+        let frames = match now - state.last_overlay_frame {
+            0 => 0,
+            d if d > 0 => d.min(1000),
+            // The restart sets `0x6fd860` to 0.
+            _ => 1,
+        };
+        state.last_overlay_frame = now;
+        let mut e = e;
+        for _ in 0..frames {
+            let r = crate::overlay_24h::overlay(&mut state.overlay, &e, &name, &width);
+            if r.read_6c1a98 {
+                state.read_6c1a98 = s.counter_6c1a98;
+                e.more_fast_6c1a98 = false;
+            }
+            state.overlay_controls = r.controls;
         }
-        v.extend(r.controls);
+        v.extend(state.overlay_controls.iter().cloned());
         }
         v.append(&mut cmds);
         cmds = v;

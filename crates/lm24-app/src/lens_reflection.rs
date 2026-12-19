@@ -145,7 +145,7 @@ pub fn headlight_reflection(
             let axes = &k.camera.axes;
             let dot = crate::car_lights::axis_product(&headlight.orient, axes);
             let f2 = (dot * dot) * (dot * dot);
-            let quads = crate::car_lights::lights_quads(&d.lights, &d.headlights, axes);
+            let quads = crate::car_lights::lights_quads_with_noise(&|n| d.car_lights(n), &d.headlights, axes, &mut || 0);
             // Window pixels per E at distance 1 (fixed vertical).
             let focal = tam.y * 0.5 / (pp.fov * 0.5).tan();
             let scale = REFERENCE_HEIGHT / tam.y;

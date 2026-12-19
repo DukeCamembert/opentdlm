@@ -177,3 +177,46 @@ mod tests {
         assert_eq!(clock_key(&r), None);
     }
 }
+
+/// **The track's 2nd pass** (the lit windows and signs, `FUN_0044fa50` `0x44fe0b..0x44feb6`): the
+/// 2nd texture with white vertices and `SetAlpha(1, 0x6c9c7c)`, the normal blend with alpha
+/// `0x6c9c7c = 255 - 0x6fd79c` (`Main_Temporal` `0x466edd`), and only with `0x6c9c7c > 0`. Alpha 0
+/// shows nothing, like the original that does not draw it.
+pub fn light_the_lit_pass(
+    drawing: Option<Res<crate::drawing_bevy::FrameDrawing>>,
+    lit: Option<Res<lm24_render_bevy::LitPassMaterials>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut last: Local<Option<u8>>,
+) {
+    let (Some(d), Some(lit)) = (drawing, lit) else {
+        *last = None;
+        return;
+    };
+    let darkness = lit_pass_alpha(d.frame_link.clock.dark);
+    if *last == Some(darkness) && !lit.is_changed() {
+        return;
+    }
+    if last.is_none() {
+        println!("track lit pass: {} materials, darkness {darkness}", lit.0.len());
+    }
+    *last = Some(darkness);
+    for m in &lit.0 {
+        if let Some(mut m) = materials.get_mut(m) {
+            m.base_color = lm24_render_bevy::raw_color::rgba(1.0, 1.0, 1.0, f32::from(darkness) / 255.0);
+        }
+    }
+}
+
+/// `0x6c9c7c` from light `0x6fd79c` (the clock's `dark`).
+pub fn lit_pass_alpha(light_6fd79c: u8) -> u8 {
+    255 - light_6fd79c
+}
+
+#[cfg(test)]
+mod lit_pass_tests {
+    #[test]
+    fn the_lit_pass_vanishes_by_day_and_lights_at_night() {
+        assert_eq!(super::lit_pass_alpha(255), 0);
+        assert_eq!(super::lit_pass_alpha(4), 251);
+    }
+}

@@ -378,7 +378,7 @@ pub fn race_commentary(
     }
     state.last_step = c.steps;
     let requests = std::mem::take(&mut c.smoke.with_play_requests);
-    let from_opening = std::mem::take(&mut c.requested_opening_lines);
+    let mut from_opening = std::mem::take(&mut c.requested_opening_lines);
     let count = c.player.effective_count();
     let lap = c.player.laps.progress.sim.lap;
     let SystemState {
@@ -406,6 +406,10 @@ pub fn race_commentary(
         scene.voices.retain(|v| v.key != Some(VOICE_KEY));
         *heard = HeardEnd::default();
         in_row = false;
+        // The opening lines still waiting their turn were requested before the skip: in the
+        // original their `ComPlay` (`0x40ddc0`) had already run, and `com_Stop` (`0x45130f`)
+        // silences them. Here they never get to play.
+        from_opening.clear();
     }
     // `FUN_00419ef0` (not in mode 8; in 5 `RaceRender` `0x45945e` calls `FUN_00406d20` instead).
     if mode != 8 && kind != 5 {

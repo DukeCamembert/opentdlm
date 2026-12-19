@@ -388,7 +388,7 @@ pub fn draw_sign_flag(
     // lane.
     let closed = frame
         .as_deref()
-        .is_some_and(|f| f.sub_replay || !matches!(f.sub_kind, 0 | 10));
+        .is_some_and(|f| f.sub_replay || !matches!(f.sub_kind, 0 | 10) || f.engine_screen);
     if in_intro || closed || race.0.player.laps.progress.meta_flag() {
         return;
     }

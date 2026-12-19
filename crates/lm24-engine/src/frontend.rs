@@ -6239,10 +6239,21 @@ impl Menus {
         }
     }
 
-    /// The items of screen 20 (constructor `FUN_10045cc0`): one per saved game, plus "Empty" in
-    /// save mode (with fewer than 31).
+    /// Screen 28 came from the Championship (`DAT_101e29a0 == 0x2a || 0xc`, `FUN_1003f130`): from
+    /// 42, or from the original's 12, which here is the open e-mail (12) **or the list** (9) outside
+    /// the 24 Hours (the 24 h list is `DAT_101e29a0 == 9`, handled like the main menu).
+    fn select_mode_from_championship(&self) -> bool {
+        matches!(self.previous, CHAMPIONSHIP | EMAIL)
+            || (self.previous == EMAIL_LIST && self.campaign.region != REGION_LE_MANS)
+    }
+
+    /// The items of screen 28 (constructor `FUN_1003f650`, drawing `FUN_1003f130`): *Amateur*,
+    /// *Professional*, the *Load* items and the exit: *Back* (to 42) when coming from the
+    /// Championship, otherwise *Main Menu*. The original (`FUN_1003ee80`, `0x1003f00e`) picks the
+    /// *Back* target by comparing the translated label with the English `"Back"` (`DAT_1008f054`),
+    /// so only English returns to 42; here it always does.
     fn select_mode_items(&self) -> Vec<Item> {
-        let output = if matches!(self.previous, CHAMPIONSHIP | EMAIL) {
+        let output = if self.select_mode_from_championship() {
             item("Back", Action::Screen(CHAMPIONSHIP))
         } else {
             item("Main Menu", Action::Screen(MAIN_MENU))
@@ -6251,7 +6262,7 @@ impl Menus {
             item("Amateur", Action::ModeLeMans(0)),
             item("Professional", Action::ModeLeMans(1)),
         ];
-        if !matches!(self.previous, CHAMPIONSHIP | EMAIL) {
+        if !self.select_mode_from_championship() {
             for mode in 0..2u8 {
                 if self.snapshots_le_mans[mode as usize] {
                     v.push(Item {
@@ -6904,7 +6915,7 @@ impl Menus {
                 if self.blocks[MAIN_MENU as usize].selected == 0 {
                     self.current_save_name = "default".to_string();
                 }
-                if matches!(self.previous, CHAMPIONSHIP | EMAIL) {
+                if self.select_mode_from_championship() {
                     // `FUN_1003ee80` cases 0 (`0x1003eeeb`) and 1 (`0x1003ef7b`): `DAT_1023e4b8`
                     // (the `DAT_1022eb30` of Endurance) becomes 0/1 and a new Endurance season
                     // starts.
@@ -12380,6 +12391,39 @@ mod tests {
         let before = m.telemetry_state.lit_marker;
         m.advance_telemetry(0.6);
         assert_ne!(m.telemetry_state.lit_marker, before);
+    }
+
+    /// Coming from the Championship list (the original's 12, `DAT_101e29a0 == 0xc`), 28 shows
+    /// *Back* (to 42 in every language) and *Amateur* returns to the career e-mails.
+    #[test]
+    fn screen_28_from_championship_list_shows_back_in_every_language() {
+        for language in [0u8, 5] {
+            let mut m = no_33(40);
+            m.options.language = language;
+            m.campaign.region = 1;
+            m.campaign.round = 3;
+            m.campaign.player_team = 0;
+            m.campaign.emails = vec![Email { class: 0, team: 0x31, ..Email::default() }];
+            m.game.player_car = 0x31;
+            m.snapshots_le_mans = [true, true];
+            m.run_step(Input::Confirm);
+            m.run_step(Input::Return);
+            m.run_step(Input::Return);
+            assert_eq!((m.screen, m.previous), (SELECT_MODE, EMAIL_LIST));
+            let items = m.select_mode_items();
+            assert_eq!(items.len(), 3, "no Load items");
+            assert_eq!(items[2].action, Action::Screen(CHAMPIONSHIP), "language {language}");
+            let mut a = m.clone();
+            a.execute(Action::ModeLeMans(0), &mut Vec::new());
+            assert_eq!((a.screen, a.previous), (EMAIL_LIST, SELECT_MODE));
+        }
+        let mut m = Menus::default();
+        m.campaign.region = REGION_LE_MANS;
+        m.previous = EMAIL_LIST;
+        assert_eq!(
+            m.select_mode_items().last().map(|i| i.action.clone()),
+            Some(Action::Screen(MAIN_MENU))
+        );
     }
 
     /// `UpdateMailScreen`, list, Esc coming from 33 (`DAT_101e29a0 == 0x21`): without a team it

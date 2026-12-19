@@ -739,9 +739,14 @@ impl FrameEffects for AppEffects<'_> {
                 // The return of the orbit goes to the chase camera (`FUN_0040f360`).
                 let k = self.drawing.frame_link.chase_camera(&*self.race).camera;
                 // The `+0xd4` of the body (minimum z of the object), which makes the orbit end at
-                // the right distance.
-                self.branches.model_d4 = 0x276
-                    - (self.drawing.frame_link.cfg.distance_e * 4096.0).round() as i32;
+                // `0x4bc638 − d4` = the chase distance. Without the box, derived from the `View`.
+                self.branches.model_d4 = match self.race.shadow_box {
+                    Some(b) => i32::from(b[4]),
+                    None => {
+                        crate::frame_link::CHASE_RADIUS_4BC638
+                            - (self.drawing.frame_link.cfg.distance_e * 4096.0).round() as i32
+                    }
+                };
                 self.branches.chase_camera = Some(crate::branches::Camera2 {
                     pos: k.pos.map(|v| v >> 6),
                     axes: k.axes,

@@ -201,6 +201,9 @@ pub struct FrameCamera {
     pub top: Option<[f32; 3]>,
 }
 
+/// `0x4bc638`: the base of the chase camera radius (630 u).
+pub const CHASE_RADIUS_4BC638: i32 = 0x276;
+
 /// `CameraState` from the `Race` (the waiting/chase camera).
 pub fn camera_state(c: &Race, distance: f32) -> CameraState {
     let car = &c.player.car;
@@ -569,13 +572,14 @@ impl FrameBinding {
         }
     }
 
-    /// The base radius: `0x4bc638 − body+0xd4` forwards (the `distance_e` of the `View`) and
-    /// `0x4bc638 + body+0xd6` backwards.
+    /// The base radius: `0x4bc638 − body+0xd4` forwards and `0x4bc638 + body+0xd6` backwards, with
+    /// the `+0xd4`/`+0xd6` of **this** car's body (LMCAR45 `+0xd4 = −278` ⇒ 908). Without the body
+    /// box both use the `distance_e` of the `View` (949, the LMCAR02 one).
     fn chase_radius(&self, c: &Race, behind: bool) -> i32 {
-        let front = (self.cfg.distance_e * 4096.0).round() as i32;
         match (behind, c.shadow_box) {
-            (true, Some(b)) => front + i32::from(b[4]) + i32::from(b[5]),
-            _ => front,
+            (false, Some(b)) => CHASE_RADIUS_4BC638 - i32::from(b[4]),
+            (true, Some(b)) => CHASE_RADIUS_4BC638 + i32::from(b[5]),
+            _ => (self.cfg.distance_e * 4096.0).round() as i32,
         }
     }
 
@@ -1369,6 +1373,28 @@ mod fields2_test_and_fields3 {
 #[cfg(test)]
 mod test_look_to_behind {
     use super::*;
+
+    #[test]
+    fn chase_radius_is_the_car_one() {
+        let root = lm24_core::game_dir::root();
+        let Ok(world) = lm24_engine::world::World::from_install(&root, 2) else {
+            println!("[skip] no game installation");
+            return;
+        };
+        let l = FrameBinding::new(FrameConfig::default(), Weather::default());
+        for (name, d4, d6) in [("LMCAR45", -278, 399), ("LMCAR02", -318, 439)] {
+            let c = Race::from_world(
+                &world,
+                &root,
+                name,
+                1,
+                lm24_engine::frontend::RaceDuration::WithoutLimit,
+            );
+            assert_eq!(c.shadow_box.map(|b| (b[4], b[5])), Some((d4, d6)), "{name}");
+            assert_eq!(l.chase_radius(&c, false), 630 - i32::from(d4), "{name}");
+            assert_eq!(l.chase_radius(&c, true), 630 + i32::from(d6), "{name}");
+        }
+    }
 
     #[test]
     fn look_to_behind_and_original_chase_with_cut() {

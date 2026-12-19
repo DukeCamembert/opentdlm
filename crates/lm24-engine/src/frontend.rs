@@ -8924,6 +8924,9 @@ impl Menus {
                     ..Championship::default()
                 };
                 self.campaign.profile_start(&mut self.game.attract_prng);
+                // `0x1004617a`: after `FUN_1001c7e0`, the player's save name (`*DAT_1024eeb4`)
+                // becomes `"default"`.
+                self.current_save_name = "default".to_string();
                 let closed = std::mem::take(&mut self.open_tracks);
                 self.tracks.retain(|n| !closed.contains(n));
                 p.extend(self.go_to(MAIN_MENU));
@@ -12129,6 +12132,7 @@ mod tests {
     fn new_game_46_requests_name_and_restarts_career() {
         let mut m = menus();
         m.player_name = "DUKE".into();
+        m.current_save_name = "GAME1".into();
         m.campaign.region = 1;
         m.go_to(SAVE_GAME_NAME);
         m.execute(Action::NewGame, &mut Vec::new());
@@ -12138,6 +12142,7 @@ mod tests {
         assert_eq!(m.save_name.as_deref(), Some("DUKE"));
         m.written_char('!');
         assert_eq!(m.save_name, None);
+        assert_eq!(m.current_save_name, "GAME1", "cancelling leaves the save alone");
         m.execute(Action::NewGame, &mut Vec::new());
         m.run_step(Input::Left);
         m.run_step(Input::Confirm);
@@ -12153,6 +12158,7 @@ mod tests {
             (m.screen, m.player_name.as_str(), m.campaign.region),
             (MAIN_MENU, "AB", 0)
         );
+        assert_eq!(m.current_save_name, "default", "0x1004617a resets the save to default");
     }
 
     #[test]

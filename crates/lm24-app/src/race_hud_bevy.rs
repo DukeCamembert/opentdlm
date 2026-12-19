@@ -1719,23 +1719,29 @@ pub fn draw_race_hud(
         return;
     }
     let mode = session.as_deref().map_or(0, |s| s.session_kind);
+    // The replay (`DAT_004bc816 != 0`): branches 1, 2, 3, 9, 10 and 11 of `FUN_00406f00` only go to
+    // `FUN_0040c310` (the symbol, drawn with the countdown), without band, panels, speedometer or
+    // clock. The symbol and the notices (`FUN_0041b240`) still run.
+    let in_replay =
+        frame.as_deref().is_some_and(|f| f.sub_replay) && matches!(mode, 1 | 2 | 3 | 9 | 10 | 11);
+    let only_opening_or_replay = only_opening || in_replay;
     let practice = mode == 0 && !only_opening;
     // `DAT_006eac30`: the track (the times of `FUN_0041a060`/`FUN_0041a2a0` on track 7).
     let track_6eac30 = choice.as_deref().and_then(|e| e.track).map_or(0, |n| n as i32);
     // Time Attack (`0x407bd9`): the top band, the bonus, the position, the laps, the car panel and
     // the clock.
-    let time_attack = mode == 1 && !only_opening;
+    let time_attack = mode == 1 && !only_opening_or_replay;
     // The boxes of the HUD (`FUN_0041bb40`): the championship (3, 4), the 24 Hours (5) and
     // qualifying (9, 10, 11).
-    let with_boxes = matches!(mode, 3 | 4 | 5 | 9 | 10 | 11) && !only_opening;
-    let with_overlay = matches!(mode, 3 | 4 | 5) && !only_opening;
+    let with_boxes = matches!(mode, 3 | 4 | 5 | 9 | 10 | 11) && !only_opening_or_replay;
+    let with_overlay = matches!(mode, 3 | 4 | 5) && !only_opening_or_replay;
     // The Challenge (`0x407eea`, type 2).
-    let challenge = mode == 2 && !only_opening;
+    let challenge = mode == 2 && !only_opening_or_replay;
     // The demonstration (`0x4080eb`, type 8): bars, icons, credits and the title.
     let attract = mode == 8 && !only_opening;
     let (true, true, Some(race), Some(_)) = (
         *phase == Phase::Race,
-        practice || time_attack || challenge || with_boxes || attract || only_opening,
+        practice || time_attack || challenge || with_boxes || attract || only_opening || in_replay,
         race,
         window.iter().next(),
     ) else {
@@ -1749,7 +1755,7 @@ pub fn draw_race_hud(
     // The top band (the 33 lines of each branch of `FUN_00406f00`): only with `9fe42c` at 0.
     let fg = frame.as_deref().copied().unwrap_or_default();
     let transition = screen.as_deref().is_some_and(|e| e.transition_4bc80c);
-    if visible_strip(fg.end && fg.arrival, transition, fg.only_drawing)
+    if visible_strip(fg.end && fg.arrival, transition, fg.only_drawing, fg.sub_replay)
         && !with_boxes
         && !attract
         && !only_opening
@@ -2053,17 +2059,22 @@ pub fn draw_race_hud(
             .get(i)
             .map_or((0, 0), |r| (i32::from(r.width), i32::from(r.height)))
     };
-    let mut cmds = crate::race_hud::car_panel(
-        mode_6eadf4,
-        &input,
-        canvas.w,
-        HEIGHT,
-        race.0.steps as u32,
-        &size,
-    );
+    // In the replay the branch does not reach `ArdDisplay_DrawSpeedo`: no panel.
+    let mut cmds = if in_replay {
+        Vec::new()
+    } else {
+        crate::race_hud::car_panel(
+            mode_6eadf4,
+            &input,
+            canvas.w,
+            HEIGHT,
+            race.0.steps as u32,
+            &size,
+        )
+    };
     // `FUN_00417f00` at the end of each panel, only with Pits On and Professional.
     let player = &race.0.player;
-    if player.race_options.pits_on && player.race_options.pro {
+    if player.race_options.pits_on && player.race_options.pro && !in_replay {
         if let Some(tires) = player.tires {
             cmds.extend(crate::race_hud::professional_panel(
                 &crate::race_hud::ProfessionalInput {

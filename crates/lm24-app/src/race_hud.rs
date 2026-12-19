@@ -113,13 +113,16 @@ pub fn top_strip(w: i32) -> Vec<StripLine> {
 }
 
 /// The band only appears in the normal state: `DAT_009fe42c == 0`, `DAT_004bc80c == 0`,
-/// `DAT_004bc81c == 0`.
+/// `DAT_004bc81c == 0`. Before these, the replay (`DAT_004bc816 != 0`) sends branches 1, 2, 3, 9,
+/// 10 and 11 of `FUN_00406f00` to `FUN_0040c310` (only the blinking symbol), without the band; the
+/// replay is only recorded in kinds 1 and 2.
 pub fn visible_strip(
     end_009fe42c: bool,
     transition_004bc80c: bool,
     menu_004bc81c: bool,
+    replay_004bc816: bool,
 ) -> bool {
-    !end_009fe42c && !transition_004bc80c && !menu_004bc81c
+    !replay_004bc816 && !end_009fe42c && !transition_004bc80c && !menu_004bc81c
 }
 
 //
@@ -2744,10 +2747,11 @@ mod tests {
 
     #[test]
     fn strip_only_appears_in_state_normal() {
-        assert!(visible_strip(false, false, false));
-        assert!(!visible_strip(true, false, false)); // 009fe42c
-        assert!(!visible_strip(false, true, false)); // 004bc80c
-        assert!(!visible_strip(false, false, true)); // 004bc81c
+        assert!(visible_strip(false, false, false, false));
+        assert!(!visible_strip(true, false, false, false)); // 009fe42c
+        assert!(!visible_strip(false, true, false, false)); // 004bc80c
+        assert!(!visible_strip(false, false, true, false)); // 004bc81c
+        assert!(!visible_strip(false, false, false, true)); // 004bc816: the replay
     }
 
     #[test]

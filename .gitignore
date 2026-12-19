@@ -6,6 +6,7 @@ target/
 !/.gitignore
 !/README.md
 !/CREDITS.md
+!/CHANGELOG.md
 !/LICENSE*
 !/Cargo.toml
 !/Cargo.lock

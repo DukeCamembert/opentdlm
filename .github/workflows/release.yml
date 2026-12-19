@@ -63,6 +63,10 @@ jobs:
           $v = (Select-String -Path crates\lm24-setup\Cargo.toml -Pattern '^version = "(.+)"' |
             Select-Object -First 1).Matches[0].Groups[1].Value
           if ("v$v" -ne $env:TAG) { throw "the tag $env:TAG is not v$v, the version in crates/lm24-setup/Cargo.toml" }
+          # The release notes take the tag's section of CHANGELOG.md (draft job).
+          if (-not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($env:TAG)) " -Quiet)) {
+            throw "CHANGELOG.md has no '## $env:TAG' section"
+          }
 
       - name: Toolchain (rust-toolchain.toml)
         run: rustup show
@@ -139,6 +143,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
@@ -164,5 +174,17 @@ jobs:
           The files are not signed: Windows SmartScreen may ask you to confirm
           (More info > Run anyway). Check them against SHA256SUMS.
           "@
+          # "What's new": the tag's section of CHANGELOG.md, up to the next version heading.
+          $lines = Get-Content CHANGELOG.md
+          $start = (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($env:TAG)) " |
+            Select-Object -First 1).LineNumber
+          if (-not $start) { throw "CHANGELOG.md has no '## $env:TAG' section" }
+          $section = @()
+          foreach ($line in $lines[$start..($lines.Count - 1)]) {
+            if ($line -match '^## v') { break }
+            $section += $line -replace '^### ', '#### '
+          }
+          $changes = ($section -join "`n").Trim()
+          $notes = "## What's new`n`n$changes`n`nFull history: [CHANGELOG.md](https://github.com/$env:GH_REPO/blob/$env:TAG/CHANGELOG.md)`n`n---`n`n$notes"
           gh release create $env:TAG --draft --target $env:GITHUB_SHA --title "Open TDLM $env:TAG" `
             --notes $notes (Get-ChildItem dist -File).FullName

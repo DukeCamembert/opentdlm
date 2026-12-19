@@ -87,6 +87,12 @@ pub fn in_race_or_without_it(phase: Res<Phase>, race: Option<Res<crate::Race>>) 
     *phase == Phase::Race || race.is_none()
 }
 
+/// In the race, on the record name screen or with no race (the sign flag: on the name screen it
+/// only clears itself).
+pub fn in_race_name_or_without_it(phase: Res<Phase>, race: Option<Res<crate::Race>>) -> bool {
+    matches!(*phase, Phase::Race | Phase::RecordName) || race.is_none()
+}
+
 /// In the race or on the record name screen (the HUD draws both).
 pub fn in_race_or_in_name(phase: Res<Phase>) -> bool {
     matches!(*phase, Phase::Race | Phase::RecordName)
@@ -861,12 +867,32 @@ pub fn covered_cups(menus: &Menus) -> Vec<(usize, [i32; 2])> {
 /// The markers (id 82) of this frame: the stages of [`Menus::marked_stages_in_progress`] at their
 /// positions.
 pub fn progress_markers(menus: &Menus) -> Vec<(usize, [i32; 2])> {
+    let positions: &[[i32; 2]] = match menus.progress_cursor {
+        2 => &CHAMPIONSHIP_POSITIONS,
+        3 => &LE_MANS_24_POSITIONS,
+        _ => {
+            return menus
+                .marked_stages_in_progress()
+                .into_iter()
+                .map(|k| (k, MARKER_POSITIONS[k]))
+                .collect();
+        }
+    };
     menus
-        .marked_stages_in_progress()
+        .championship_marks_in_progress()
         .into_iter()
-        .map(|k| (k, MARKER_POSITIONS[k]))
+        .map(|k| (k, positions[k]))
         .collect()
 }
+
+/// The mark positions of **page 2** of screen 21 (the Sprint and Endurance careers): table
+/// `0x10095d60 + k×8` (`FUN_10041b40`), read from `frontend.dll`.
+pub const CHAMPIONSHIP_POSITIONS: [[i32; 2]; 6] =
+    [[20, 140], [226, 140], [432, 140], [20, 364], [226, 364], [432, 364]];
+
+/// The mark positions of **page 3** of screen 21 (the 24 Hours), constants in the code of
+/// `FUN_10041b40`: `(0xda, 0x7a)`, `(0xda, 0xf8)`, `(0xda, 0x178)` and `(0x22e, 0xb2)`.
+pub const LE_MANS_24_POSITIONS: [[i32; 2]; 4] = [[218, 122], [218, 248], [218, 376], [558, 178]];
 
 /// The name box at the top (end of `FUN_10042150`): `w = name width (font 0) + 40`, black
 /// background and red frame.
@@ -4542,14 +4568,20 @@ pub fn log_systems(app: &mut App) {
                 // `FUN_00416240`: the chequered strip of the next gate (kinds 0 and 1).
                 crate::gate_strip::draw_strip
                     .after(crate::frame_binding::frame_system),
-                // `FUN_00416b20` + `FUN_00417460`: the start flag in the top right corner.
-                crate::sign_flag::draw_sign_flag
-                    .after(crate::frame_binding::frame_system),
                 // `com_Play` (`sound.dll` `0x10001a20`): the 3-2-1, the laps and the radio.
                 crate::commentator::race_commentary
                     .after(crate::frame_binding::frame_system),
             )
                 .run_if(in_race_or_without_it),
+        )
+        // `FUN_00416b20` + `FUN_00417460`: the sign flag in the top right corner. It also runs on
+        // the record name screen, where it only clears the pieces of the last race frame (it is the
+        // only 2D piece of the scene; the showcase hides the 3D ones).
+        .add_systems(
+            Update,
+            crate::sign_flag::draw_sign_flag
+                .after(crate::frame_binding::frame_system)
+                .run_if(in_race_name_or_without_it),
         )
         // The race HUD. It also runs in `Phase::RecordName`.
         .init_resource::<crate::race_hud_bevy::HudLines>()
@@ -7572,6 +7604,24 @@ mod tests {
             progress_markers(&m),
             vec![(0, [204, 86]), (14, [590, 190])]
         );
+        // Page 2: the best places of careers 0 and 1 (`DAT_1022eb24..`, table 0x10095d60).
+        m.progress_cursor = 2;
+        m.campaign.careers[0].best_place_in_class = [1, 0, 1];
+        m.campaign.careers[1].best_place_in_class = [0, 1, 2];
+        assert_eq!(
+            progress_markers(&m),
+            vec![(2, [432, 140]), (0, [20, 140]), (4, [226, 364])]
+        );
+        // Page 3: the 24 Hours (`DAT_1024de34/38/3c == 1`, `DAT_1024de30 == 100`).
+        m.progress_cursor = 3;
+        m.campaign.careers[2].best_place_in_class = [0, 1, 1];
+        m.campaign.careers[2].note_sum = 100;
+        assert_eq!(
+            progress_markers(&m),
+            vec![(1, [218, 248]), (2, [218, 376]), (3, [558, 178])]
+        );
+        m.campaign.careers[2].note_sum = 99;
+        assert_eq!(progress_markers(&m).len(), 2);
     }
 
     #[test]

@@ -8657,7 +8657,8 @@ impl Menus {
     }
 
     /// The stages with a marker at the current corner of screen 21 (`FUN_10041b40`), only with the
-    /// animation stopped.
+    /// animation stopped. Cursors 2 and 3 use other data: see
+    /// [`Menus::championship_marks_in_progress`].
     pub fn marked_stages_in_progress(&self) -> Vec<usize> {
         if self.progress_animation.direction != 0 {
             return Vec::new();
@@ -8670,6 +8671,45 @@ impl Menus {
         (0..STAGES)
             .filter(|&k| self.campaign.done_stages[k] && in_corner(k))
             .collect()
+    }
+
+    /// The marks of pages 2 and 3 of screen 21 (`FUN_10041b40`, after the stage loop), only with
+    /// the animation stopped; returns the slot in the page's position table.
+    /// - cursor 2: for careers 0 and 1 (`piVar4 = &DAT_1022eb28`, step `0xf988`), a
+    ///   [`Career::best_place_in_class`] of 1: `[0]` → slot `3r + 2`, `[1]` → `3r + 1`,
+    ///   `[2]` → `3r` (table `0x10095d60`, 6 positions);
+    /// - cursor 3: career 2 (`DAT_1024de34/38/3c == 1`) → slots 0, 1, 2, and its
+    ///   [`Career::note_sum`] (`DAT_1024de30 == 100`) → slot 3.
+    pub fn championship_marks_in_progress(&self) -> Vec<usize> {
+        if self.progress_animation.direction != 0 {
+            return Vec::new();
+        }
+        let mut v = Vec::new();
+        match self.progress_cursor {
+            2 => {
+                for r in 0..2 {
+                    let m = self.campaign.careers[r].best_place_in_class;
+                    for (i, slot) in [(0, 3 * r + 2), (1, 3 * r + 1), (2, 3 * r)] {
+                        if m[i] == 1 {
+                            v.push(slot);
+                        }
+                    }
+                }
+            }
+            3 => {
+                let k = &self.campaign.careers[usize::from(REGION_LE_MANS)];
+                for i in 0..3 {
+                    if k.best_place_in_class[i] == 1 {
+                        v.push(i);
+                    }
+                }
+                if k.note_sum == 100 {
+                    v.push(3);
+                }
+            }
+            _ => {}
+        }
+        v
     }
 
     /// The drawing origin of the 1280×960 image of screen 21, in 640×480 pixels. Stopped: the

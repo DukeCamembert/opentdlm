@@ -507,8 +507,7 @@ mod tests {
         (b.kind, b.ripple, b.retention)
     }
 
-    /// The record name screen has no race drawing: the flag does not appear (owner report,
-    /// 2026-12-19: the chequered flag stayed over the name screen).
+    /// A restart (`ArdDisplay_Init`) clears the chequered flag held from the end of qualifying.
     #[test]
     fn restart_clears_chequered_flag_held_from_qualifying() {
         let mut state = SystemState::default();
@@ -523,6 +522,28 @@ mod tests {
         assert_eq!(state.choice, FlagChoice::default());
     }
 
+    /// The system runs on the name screen and clears the piece left from the last race frame (the
+    /// race drawing group does not run in that phase, and the flag stayed on screen in every mode).
+    #[test]
+    fn on_name_screen_race_piece_is_cleared() {
+        use crate::menus::{in_race_name_or_without_it, Phase};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Phase::RecordName)
+            .insert_resource(crate::Race(crate::simulation_binding::tests::race(1)))
+            .add_systems(Update, draw_sign_flag.run_if(in_race_name_or_without_it));
+        app.world_mut().spawn(SignFlagPiece);
+        app.update();
+        let n = app
+            .world_mut()
+            .query_filtered::<Entity, With<SignFlagPiece>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(n, 0);
+    }
+
+    /// The record name screen has no race drawing: the flag does not appear (owner report,
+    /// 2026-12-19: the chequered flag stayed over the name screen).
     #[test]
     fn name_screen_and_result_screen_have_no_flag() {
         use crate::menus::Phase;

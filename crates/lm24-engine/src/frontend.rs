@@ -2456,7 +2456,7 @@ pub enum Tires {
     /// *Hard Slicks* (`0`).
     Hard,
     /// *Soft Slicks* (`1`).
-    Macios,
+    Soft,
     /// *Intermediates* (`2`).
     Intermediate,
     /// *Wets* (`3`).
@@ -2467,7 +2467,7 @@ impl Tires {
     /// The four in the original's order.
     pub const ALL: [Tires; 4] = [
         Tires::Hard,
-        Tires::Macios,
+        Tires::Soft,
         Tires::Intermediate,
         Tires::Rain,
     ];
@@ -2556,7 +2556,7 @@ impl Default for CarAdjustments {
             traction_control: false,
             brake_assist: false,
             speedometer: Speedometer::Kmh,
-            tires: Tires::Macios,
+            tires: Tires::Soft,
             fuel: 0.5,
             downforce: Downforce::Mean,
             direction: Direction::Normal,
@@ -10990,7 +10990,7 @@ mod tests {
         };
         // `FUN_10055ee0`: lightning 3, no rain 1, rain != 0x4b0 3, rain 0x4b0 2.
         assert_eq!(tires(1, 1, 0x4b0), Tires::Rain);
-        assert_eq!(tires(0, 0, 0x4b0), Tires::Macios);
+        assert_eq!(tires(0, 0, 0x4b0), Tires::Soft);
         assert_eq!(tires(1, 0, 600), Tires::Rain);
         assert_eq!(tires(1, 0, 0x4b0), Tires::Intermediate);
     }
@@ -11478,7 +11478,7 @@ mod tests {
         m.campaign.region = 1;
         m.campaign.careers[1].round = 2;
         m.campaign.seasons[1].rounds[2].e60 = 0;
-        m.game.adjustments.tires = Tires::Macios;
+        m.game.adjustments.tires = Tires::Soft;
         m.go_to(CHAMPIONSHIP_SEASON);
         assert_eq!(m.game.rain_20e60, 0);
         assert_eq!(m.game.adjustments.tires, Tires::Rain, "rain 0 → Wets");
@@ -11489,9 +11489,9 @@ mod tests {
         let mut s = Menus::default();
         s.campaign.seasons[0].rounds[0].e60 = 0;
         s.game.rain_20e60 = 7;
-        s.game.adjustments.tires = Tires::Macios;
+        s.game.adjustments.tires = Tires::Soft;
         s.go_to(CHAMPIONSHIP_SEASON);
-        assert_eq!((s.game.rain_20e60, s.game.adjustments.tires), (7, Tires::Macios), "Sprint");
+        assert_eq!((s.game.rain_20e60, s.game.adjustments.tires), (7, Tires::Soft), "Sprint");
     }
 
     #[test]

@@ -6037,7 +6037,7 @@ mod tests {
         };
         for (p, n) in [
             (Tires::Hard, 0),
-            (Tires::Macios, 1),
+            (Tires::Soft, 1),
             (Tires::Intermediate, 2),
             (Tires::Rain, 3),
         ] {

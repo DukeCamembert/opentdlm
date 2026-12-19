@@ -355,6 +355,21 @@ pub struct SystemState {
     choice: FlagChoice,
     last_frame: Option<i64>,
     last_kind: Option<(i32, bool)>,
+    /// The restarts already seen (`BranchesInRace::restarts`).
+    seen_restarts: Option<u32>,
+}
+
+impl SystemState {
+    /// The choice goes back to the start (`0x4b03cc = -1`, `0x4b03d0 = 0`, `0x4a932c = 0`) in a new
+    /// race (`FUN_0041e570` `0x420373..`) and on every restart (`Main_Restart` -> `FUN_00420b70` ->
+    /// `ArdDisplay_Init` `0x40cf63`), such as the switch from qualifying to the race: the frame count
+    /// keeps going, and the chequered flag held from the end of qualifying stayed at the start.
+    fn restart_if(&mut self, new_race: bool, restarts: u32) {
+        if new_race || self.seen_restarts != Some(restarts) {
+            self.choice = FlagChoice::default();
+            self.seen_restarts = Some(restarts);
+        }
+    }
 }
 
 #[derive(Component)]
@@ -397,6 +412,7 @@ pub fn draw_sign_flag(
     let (Some(race), Some(drawing)) = (race, drawing) else {
         return;
     };
+    state.restart_if(race.is_added(), branches.as_deref().map_or(0, |r| r.restarts));
     // `FUN_004031c0` does not call `FUN_00416b20` while the intro runs.
     let in_intro = intro.as_deref().is_some_and(|i| i.active)
         || branches.as_deref().is_some_and(|r| r.running_intro());
@@ -493,6 +509,20 @@ mod tests {
 
     /// The record name screen has no race drawing: the flag does not appear (owner report,
     /// 2026-12-19: the chequered flag stayed over the name screen).
+    #[test]
+    fn restart_clears_chequered_flag_held_from_qualifying() {
+        let mut state = SystemState::default();
+        state.restart_if(true, 0);
+        state.choice = FlagChoice { kind: CHECKER_KIND, ripple: true, retention: 0x78 };
+        state.restart_if(false, 0);
+        assert_eq!(state.choice.kind, CHECKER_KIND, "without a restart it stays");
+        state.restart_if(false, 1);
+        assert_eq!(state.choice, FlagChoice::default());
+        state.choice.kind = CHECKER_KIND;
+        state.restart_if(true, 1);
+        assert_eq!(state.choice, FlagChoice::default());
+    }
+
     #[test]
     fn name_screen_and_result_screen_have_no_flag() {
         use crate::menus::Phase;

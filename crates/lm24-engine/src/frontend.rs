@@ -6010,6 +6010,10 @@ pub struct Menus {
     pub writing_name: bool,
     /// The save name being typed on screen 20 (`DAT_101ed2e0`; `Some` = *Enter Game Name:*).
     pub save_name: Option<String>,
+    /// The *New Game* name on screen 46 (`DAT_101e2d84`): `FUN_10045fc0` copies it from the player
+    /// name only on entry (`DAT_101ef624 == 0`); cancelling with `'!'` keeps what was typed and the
+    /// next *Yes* resumes it.
+    pub new_game_name: String,
     /// The player's name typed on screen 36 (`DAT_101e2dc0`, 16 B, up to 15 characters). Starts
     /// empty.
     pub player_name: String,
@@ -6111,6 +6115,7 @@ impl Default for Menus {
             pending_language: 0,
             writing_name: false,
             save_name: None,
+            new_game_name: String::new(),
             player_name: String::new(),
             replay_mode: ReplayMode::default(),
             list_replays: Vec::new(),
@@ -6582,6 +6587,10 @@ impl Menus {
         if destination == LE_MANS_TRACK {
             // The drawing `FUN_10053ae0`, on entry, selects *Car Setup* (`0x10053b30`).
             self.blocks[destination as usize].selected = 3;
+        }
+        if destination == SAVE_GAME_NAME {
+            // `FUN_10045fc0`, first frame: `strcpy(DAT_101e2d84, DAT_1021f1e0)`, `DAT_101e2d64 = 0`.
+            self.new_game_name = self.player_name.chars().take(15).collect();
         }
         if destination == SAVE_GAME_LIST {
             // Constructor `FUN_10045cc0` selects the first one (`DAT_101f4774 = 0`).
@@ -7319,10 +7328,11 @@ impl Menus {
                         p.extend(self.go_to(SAVE_GAME_LIST));
                     }
                     (BoxAction::NewGame, true) => {
-                        // Case 3: `DAT_101e2d64 = 1`, the player's name (*Enter Player Name:*),
-                        // which starts with the current one (`DAT_1021f1e0`).
+                        // Case 3: `DAT_101e2d64 = 1`, the player's name (*Enter Player Name:*), in
+                        // `DAT_101e2d84`: the current name copied on entry to 46, or what was left
+                        // from an earlier cancel (*Yes* does not copy it again).
                         self.box_ = None;
-                        self.save_name = Some(self.player_name.chars().take(15).collect());
+                        self.save_name = Some(self.new_game_name.clone());
                     }
                     (BoxAction::Erase, true) => {
                         self.box_ = None;
@@ -8912,7 +8922,10 @@ impl Menus {
             '#' => {
                 name.pop();
             }
-            '!' => self.save_name = None,
+            '!' => {
+                // `DAT_101e2d64 = 0`; `DAT_101e2d84` stays as it is.
+                self.new_game_name = self.save_name.take().unwrap_or_default();
+            }
             '^' if n > 1 => {
                 self.player_name = self.save_name.take().unwrap_or_default();
                 // `FUN_1001c7e0` reads `lmcds.dat` again (the calendar stays the same) and draws
@@ -12143,9 +12156,24 @@ mod tests {
         m.written_char('!');
         assert_eq!(m.save_name, None);
         assert_eq!(m.current_save_name, "GAME1", "cancelling leaves the save alone");
+        // Cancelling after typing: the next *Yes* resumes the text (`DAT_101e2d84`).
         m.execute(Action::NewGame, &mut Vec::new());
         m.run_step(Input::Left);
         m.run_step(Input::Confirm);
+        m.written_char('#');
+        m.written_char('!');
+        m.execute(Action::NewGame, &mut Vec::new());
+        m.run_step(Input::Left);
+        m.run_step(Input::Confirm);
+        assert_eq!(m.save_name.as_deref(), Some("DUK"), "resumes what was left");
+        m.written_char('!');
+        // Leaving and coming back to 46 copies the player name again.
+        m.go_to(DRIVER_HISTORY);
+        m.go_to(SAVE_GAME_NAME);
+        m.execute(Action::NewGame, &mut Vec::new());
+        m.run_step(Input::Left);
+        m.run_step(Input::Confirm);
+        assert_eq!(m.save_name.as_deref(), Some("DUKE"), "on entry it copies the name");
         for _ in 0..4 {
             m.written_char('#');
         }
@@ -12159,6 +12187,38 @@ mod tests {
             (MAIN_MENU, "AB", 0)
         );
         assert_eq!(m.current_save_name, "default", "0x1004617a resets the save to default");
+    }
+
+    /// **Improvement (the screen 45 counter):** in the original the name counter (`DAT_101e2d04`)
+    /// is only recomputed on entering 45, while the text (`DAT_101ed2e0`) is copied again on every
+    /// *Change Driver Name*; after cancelling or a code, the next keys write in the wrong place. The
+    /// rewrite always starts both from the player name.
+    #[test]
+    fn change_driver_name_always_reopens_with_full_name() {
+        let mut m = menus();
+        m.player_name = "DUKE".into();
+        m.go_to(DRIVER_HISTORY);
+        m.execute(Action::ChangeName, &mut Vec::new());
+        m.written_char('#');
+        m.written_char('#');
+        m.written_char('!');
+        m.execute(Action::ChangeName, &mut Vec::new());
+        m.written_char('X');
+        assert_eq!(m.save_name.as_deref(), Some("DUKEX"), "the original would show DUX");
+        m.written_char('!');
+        m.execute(Action::ChangeName, &mut Vec::new());
+        for _ in 0..4 {
+            m.written_char('#');
+        }
+        for c in "makeitpeasy".chars() {
+            m.written_char(c);
+        }
+        m.written_char('^');
+        m.advance_code(1.1);
+        assert_eq!((m.screen, m.player_name.as_str()), (DRIVER_HISTORY, "DUKE"));
+        m.execute(Action::ChangeName, &mut Vec::new());
+        m.written_char('#');
+        assert_eq!(m.save_name.as_deref(), Some("DUK"), "# deletes the last letter at once");
     }
 
     #[test]

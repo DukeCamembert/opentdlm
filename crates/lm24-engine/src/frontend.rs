@@ -3827,21 +3827,6 @@ pub const PROTOTYPE_LABEL: [&str; 6] = [
 /// The classes of the 3 extra offers of screen 35 (`FUN_100570d0`): `FUN_10023530(DAT_10071d4c,
 /// 0x51)`, `(DAT_10071d44, 0x50)` if `e1c8`, and `(DAT_10071d3c, 0x14)` if `e1cc`.
 pub const EXTRA_OFFERS: [(u8, u8); 3] = [(14, 0x51), (12, 0x50), (10, 0x14)];
-/// The phrase of a class without a case in `FUN_10020640` (`PTR_s_Cheat_Car_10087378`).
-pub const CHEAT_SUBJECT_CAR: &str = "Cheat Car";
-
-/// An offer reloaded from the `.sav` (`UnpackCareerSave`, `0x10046757`, reissues each offer with
-/// `FUN_10020640(class, car)`): the switch only knows some classes; the others get the cheat car
-/// text.
-pub fn reissue_from_sav(mut e: Email) -> Email {
-    if e.class == CLASS_OFFER_LE_MANS {
-        e.team = 0;
-        e.subject = CHEAT_SUBJECT_CAR.to_string();
-        e.body.clear();
-    }
-    e
-}
-
 /// How many offer letters (class 6) there are to draw: `FUN_10020640` uses `rand() % 7`.
 pub const OFFER_CARDS: u8 = 7;
 /// The screens whose drawing calls `FUN_10048220` (the global flash): 13, 9, mail (12), menu 0.
@@ -4370,7 +4355,6 @@ impl Championship {
         };
         for (r, k) in c.careers.iter_mut().enumerate() {
             let Some(reg) = sav.region(r) else { continue };
-            let region = r;
             k.round = reg.round();
             k.player_team = reg.player_team();
             k.view_team = reg.view_team();
@@ -4381,26 +4365,19 @@ impl Championship {
             k.emails = reg
                 .records()
                 .iter()
-                .map(|r| {
-                    let e = Email {
-                        class: r.class(),
-                        team: r.team_id(),
-                        read: r.is_read(),
-                        subject: r.subject(),
-                        body: r
-                            .body_lines()
-                            .into_iter()
-                            .take(r.line_count() as usize)
-                            .collect(),
-                        model: None,
-                    };
-                    // Only Sprint/Endurance go through `UnpackCareerSave`; the 24 Hours inbox does
-                    // not.
-                    if region < 2 {
-                        reissue_from_sav(e)
-                    } else {
-                        e
-                    }
+                // As they are in the file; `Menus::loaded` rebuilds them afterwards
+                // ([`Championship::rebuild_emails_from_sav`], the `UnpackCareerSave`).
+                .map(|r| Email {
+                    class: r.class(),
+                    team: r.team_id(),
+                    read: r.is_read(),
+                    subject: r.subject(),
+                    body: r
+                        .body_lines()
+                        .into_iter()
+                        .take(r.line_count() as usize)
+                        .collect(),
+                    model: None,
                 })
                 .collect();
             k.standings = reg.standings();
@@ -4940,7 +4917,15 @@ impl Championship {
                 let _ = rand.rand();
                 (cheat_car_subject_in(team, language), CHEAT_CAR_CARDS[usize::from(c - 10)])
             }
-            _ => return,
+            // Class 6: `0x10071da4[rand() % 7]` = 0..6, subject *Offer*.
+            6 => (offer_subject_in(team, language), (rand.rand() % u32::from(OFFER_CARDS)) as u8),
+            // The classes outside the switch (5, 7, 16..) fall into the last branch with `i = 6`
+            // (the class is not in `0x10071d3c`): `0x10071f0c[rand() % 0x10071d54[6] + 6]`, with
+            // `0x10071d54[6]` = 7 and dwords 6..12 of `0x10071f0c` all 0: letter 0.
+            _ => {
+                let _ = rand.rand();
+                (cheat_car_subject_in(team, language), 0)
+            }
         };
         k.emails.push(Email {
             class,
@@ -4950,6 +4935,39 @@ impl Championship {
             body: Vec::new(),
             model: Some(model),
         });
+    }
+
+    /// **Rebuilds the inboxes read from the `.sav`** (`UnpackCareerSave`, `0x100466b0`, called by
+    /// `LoadCareerSave` after reading the file):
+    ///
+    /// - Sprint and Endurance (`DAT_1021f200` 0 and 1): keeps the read flags (`+0x02`) by position,
+    ///   sets the count to 0, adds each e-mail again in order with `FUN_10020640(class, team)`
+    ///   ([`Championship::put_career_email`]: a new letter is drawn, classes 1/8 remove the offers
+    ///   already added, repeats and teams outside the list are left out) and puts the flags back by
+    ///   position in the new inbox (not by e-mail);
+    /// - 24 Hours: sets the count (`DAT_1024dcbc`) to 0 and adds each e-mail again with
+    ///   `FUN_10023530` ([`Championship::put_email`]); here the read flags are not restored.
+    ///
+    /// The active career stays the same. Spends the CRT `rand()` of `frontend.dll` (one per e-mail
+    /// added).
+    pub fn rebuild_emails_from_sav(&mut self, rand: &mut crate::attract_24h::CrtRand) {
+        let active = self.region;
+        for region in 0..REGION_LE_MANS {
+            self.region = region;
+            let old = std::mem::take(&mut self.mut_career().emails);
+            for e in &old {
+                self.put_career_email(e.class, e.team, rand);
+            }
+            for (new, old) in self.mut_career().emails.iter_mut().zip(&old) {
+                new.read = old.read;
+            }
+        }
+        self.region = REGION_LE_MANS;
+        let old = std::mem::take(&mut self.mut_career().emails);
+        for e in &old {
+            self.put_email(e.class, e.team, rand);
+        }
+        self.region = active;
     }
 
     /// Signs the team of the open e-mail, `ApplyTeamSigning` (`0x1004f2f0`):
@@ -6524,6 +6542,15 @@ impl Menus {
             if self.by_read_from_13 > 0 {
                 self.blocks[destination as usize].selected = 1;
             }
+            // And, only in Endurance (`DAT_1021f200 == 1`): `+0x20e60 = DAT_102106f0[DAT_1023e338]`
+            // (the table `0x102106c0[round + 12]`, the round's `Round::e60`) and `FUN_10025600`,
+            // which puts in `+0x20e64` the tyres that this rain asks for ([`rain_tires`]).
+            if self.campaign.region == 1 {
+                let e60 = self.campaign.current_round().e60;
+                self.game.rain_20e60 = e60;
+                let chosen = self.game.adjustments.tires as u32;
+                self.game.adjustments.tires = Tires::ALL[rain_tires(chosen, e60) as usize];
+            }
         }
         if destination == CHAMPIONSHIP {
             self.hold_selection_42();
@@ -6912,6 +6939,17 @@ impl Menus {
                     self.campaign.new_season(r, &mut self.game.attract_prng);
                 } else {
                     self.campaign.region = r;
+                    // Cases 0/1 with an empty career: after `DAT_1021f200`,
+                    // `FUN_10020640(DAT_10071d50, 0x51)`, `(DAT_10071d48, 0x50)` and
+                    // `(DAT_10071d40, 0x14)` for each flag `e1c4/c8/cc` that is set, in the inbox
+                    // that becomes active (the function never repeats an e-mail and only spends the
+                    // `rand()` when it adds one).
+                    let extra = self.campaign.extra_offers;
+                    for (&set, &(class, team, _)) in extra.iter().zip(NEW_SEASON_EXTRA_OFFERS.iter()) {
+                        if set {
+                            self.campaign.put_career_email(class, team, &mut self.game.attract_prng);
+                        }
+                    }
                 }
                 println!(
                     "frontend: new season (region {region}), {} e-mails {:?}",
@@ -8946,6 +8984,8 @@ impl Menus {
         let ok = championship.is_some();
         if let Some(mut c) = championship {
             c.join_calendar(&self.campaign.seasons);
+            // `LoadCareerSave` calls `UnpackCareerSave` right after reading the file.
+            c.rebuild_emails_from_sav(&mut self.game.attract_prng);
             self.campaign = c;
             self.loaded_game_tracks();
             // `DAT_1024de40` is `+0x184` of the trailer of region 2.
@@ -11130,6 +11170,23 @@ mod tests {
         assert_eq!(m.campaign.careers[0].player_team, 0);
     }
 
+    /// `FUN_1004c660` cases 0/1: with an empty career, the set flags `e1c4/c8/cc` put the
+    /// *Cheat Car* offers (`FUN_10020640`) in the inbox that becomes active, without repeats.
+    #[test]
+    fn screen_42_empty_career_adds_the_set_extra_offers() {
+        let mut m = Menus::default();
+        m.campaign.careers[1].emails.clear();
+        m.campaign.extra_offers = [true, false, true];
+        m.execute(Action::NewSeason(1), &mut Vec::new());
+        let inbox: Vec<(u8, u8)> =
+            m.campaign.careers[1].emails.iter().map(|e| (e.class, e.team)).collect();
+        assert_eq!(inbox, [(15, 0x51), (11, 0x14)]);
+        assert!(m.campaign.careers[0].emails.iter().all(|e| e.class < 10), "only the active one");
+        m.go_to(CHAMPIONSHIP);
+        m.execute(Action::NewSeason(1), &mut Vec::new());
+        assert_eq!(m.campaign.careers[1].emails.len(), 2, "no repeats");
+    }
+
     #[test]
     fn sign_draws_class_grid_with_player_in_end() {
         let mut c = Championship::default();
@@ -11411,6 +11468,30 @@ mod tests {
         assert_eq!(m.screen, STANDINGS, "Escape does nothing");
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, CHAMPIONSHIP_SEASON);
+    }
+
+    /// `FUN_10051370` on entry, only in Endurance: `+0x20e60` = the round's rain and `FUN_10025600`
+    /// (the tyres it asks for; two slicks stay as they were). In Sprint it touches nothing.
+    #[test]
+    fn the_13_in_endurance_sets_the_round_rain_and_tyres() {
+        let mut m = Menus::default();
+        m.campaign.region = 1;
+        m.campaign.careers[1].round = 2;
+        m.campaign.seasons[1].rounds[2].e60 = 0;
+        m.game.adjustments.tires = Tires::Macios;
+        m.go_to(CHAMPIONSHIP_SEASON);
+        assert_eq!(m.game.rain_20e60, 0);
+        assert_eq!(m.game.adjustments.tires, Tires::Rain, "rain 0 → Wets");
+        m.campaign.seasons[1].rounds[2].e60 = 3;
+        m.game.adjustments.tires = Tires::Hard;
+        m.go_to(CHAMPIONSHIP_SEASON);
+        assert_eq!(m.game.adjustments.tires, Tires::Hard, "dry with slicks: the chosen ones stay");
+        let mut s = Menus::default();
+        s.campaign.seasons[0].rounds[0].e60 = 0;
+        s.game.rain_20e60 = 7;
+        s.game.adjustments.tires = Tires::Macios;
+        s.go_to(CHAMPIONSHIP_SEASON);
+        assert_eq!((s.game.rain_20e60, s.game.adjustments.tires), (7, Tires::Macios), "Sprint");
     }
 
     #[test]
@@ -13879,6 +13960,45 @@ mod tests {
             assert_eq!(r.careers[k].round_points, c.careers[k].round_points);
             assert_eq!(r.careers[k].best_place_in_class, c.careers[k].best_place_in_class);
         }
+    }
+
+    /// `UnpackCareerSave`: the Sprint/Endurance inboxes are rebuilt through `FUN_10020640`
+    /// (classes 1/8 remove the offers above, repeats do not go in, read flags come back by
+    /// position) and the 24 Hours one through `FUN_10023530` (all unread); the active career stays.
+    #[test]
+    fn loading_rebuilds_emails_like_unpack_career_save() {
+        let email = |class: u8, team: u8, read: bool| Email {
+            class,
+            team,
+            read,
+            subject: "saved".into(),
+            body: vec!["saved text".into()],
+            model: None,
+        };
+        let mut c = Championship::default();
+        c.region = 1;
+        c.careers[0].emails = vec![
+            email(6, 0x31, true),
+            email(0, 0x10, true),
+            email(1, 0x31, false),
+            email(2, 0x10, true),
+            email(2, 0x10, false),
+        ];
+        c.careers[1].emails = vec![email(6, 0x2d, true), email(3, 0x2c, true)];
+        c.careers[2].emails = vec![email(7, 0x10, true)];
+        c.rebuild_emails_from_sav(&mut crate::attract_24h::CrtRand::default());
+        assert_eq!(c.region, 1, "the active one stays");
+        let s = &c.careers[0].emails;
+        let pairs: Vec<(u8, u8)> = s.iter().map(|e| (e.class, e.team)).collect();
+        assert_eq!(pairs, [(1, 0x31), (2, 0x10)], "class 1 removes the offers; no repeat");
+        let read: Vec<bool> = s.iter().map(|e| e.read).collect();
+        assert_eq!(read, [true, true], "the flags of the first two saved, by position");
+        assert!(s.iter().all(|e| e.model.is_some() && e.body.is_empty()), "new letter");
+        let e = &c.careers[1].emails;
+        assert_eq!(e.len(), 1, "0x2c is not an e-mail team");
+        assert!(e[0].read && e[0].model.is_some_and(|m| m < OFFER_CARDS));
+        let l = &c.careers[2].emails;
+        assert_eq!((l.len(), l[0].read), (1, false), "24 Hours: all unread");
     }
 
     /// **Everything the Championship saves comes back equal** after saving and loading: every field

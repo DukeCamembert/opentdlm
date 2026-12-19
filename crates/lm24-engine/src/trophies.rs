@@ -749,25 +749,23 @@ mod tests {
 
     #[test]
     fn the_1999cheatcars_turns_on_three_flags_and_class_7_reloaded_and_cheat_car() {
-        use crate::frontend::{reissue_from_sav, Email, CLASS_0_CARDS};
+        use crate::frontend::{Email, CLASS_0_CARDS};
         let mut c = crate::frontend::Championship::default();
         c.code_effect("1999cheatcars", &mut crate::attract_24h::CrtRand::default());
         assert_eq!(c.extra_offers, [true; 3]);
-        let seven = Email {
+        // Reloaded from the `.sav`, class 7 falls into the "Cheat Car" branch of `FUN_10020640`
+        // (letter 0) and keeps the saved team.
+        c.region = 0;
+        c.careers[0].emails = vec![Email {
             class: 7,
             team: 0x49,
             subject: "GT2 Offer".into(),
             ..Email::default()
-        };
-        let r = reissue_from_sav(seven);
-        assert_eq!((r.class, r.subject.as_str()), (7, "Cheat Car"));
-        let six = Email {
-            class: 6,
-            team: 0x31,
-            subject: "GT2 Offer".into(),
-            ..Email::default()
-        };
-        assert_eq!(reissue_from_sav(six.clone()), six, "other classes stay");
+        }];
+        c.rebuild_emails_from_sav(&mut crate::attract_24h::CrtRand::default());
+        let r = &c.careers[0].emails[0];
+        assert_eq!((r.class, r.team, r.model), (7, 0x49, Some(0)));
+        assert!(r.subject.ends_with("Cheat Car"), "{}", r.subject);
         assert!(CLASS_0_CARDS.iter().all(|t| (7..=20).contains(t)));
     }
 

@@ -6802,7 +6802,18 @@ impl Menus {
             PLAYER_NAME => self.name_screen(input, &mut p),
             SAVE_GAME_LIST => self.save_screen(input, &mut p),
             REPLAYS => self.replay_screen(input, &mut p),
-            TELEMETRY => self.telemetry_screen(input, &mut p),
+            TELEMETRY => {
+                // `FUN_1001aa00` repeats held ←/→ every 0.1 s (the delay of the *Back* item,
+                // `DAT_101f1164`), left first; a tap moves at once.
+                let repeat = input == Input::Nothing
+                    && self.telemetry_state.arrow_time >= TELEMETRY_ARROW_DELAY;
+                let e = match (repeat, left, right) {
+                    (true, true, _) => Input::Left,
+                    (true, false, true) => Input::Right,
+                    _ => input,
+                };
+                self.telemetry_screen(e, &mut p);
+            }
             crate::select_track_demo::SELECT_TRACK_DEMO => {
                 self.demo_select_track_screen(input, &mut p)
             }
@@ -9820,6 +9831,10 @@ impl TelemetryData {
     }
 }
 
+/// The repeat delay of ←/→ on screen 33: that of the *Back* item of the builder `FUN_1004a9f0`
+/// (0.1 s), which `FUN_1001aa00` compares with `_DAT_101e2930` (`+= 1/fps` per frame).
+pub const TELEMETRY_ARROW_DELAY: f32 = 0.1;
+
 /// The state of screen 33: the cursor, the two panels and the two animations.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TelemetryState {
@@ -9847,6 +9862,9 @@ pub struct TelemetryState {
     pub alpha: f32,
     /// The direction of the curtain (`DAT_101a9234`: +1 up, −1 down).
     pub sense: i32,
+    /// Seconds since the last ←/→ step (`_DAT_101e2930` of `FUN_1001aa00`): with the arrow held
+    /// the cursor moves again when it reaches the item delay (0.1 s).
+    pub arrow_time: f32,
 }
 
 impl Default for TelemetryState {
@@ -9863,6 +9881,7 @@ impl Default for TelemetryState {
             deviation: 0,
             right_active: false,
             alpha: 5.0,
+            arrow_time: 0.0,
             sense: 1,
         }
     }
@@ -10028,6 +10047,7 @@ impl Menus {
                 let s = &mut self.telemetry_state;
                 s.cursor = (s.cursor - 1).max(0);
                 s.lit_marker = true;
+                s.arrow_time = 0.0;
             }
             Input::Right => {
                 let x = self.telemetry.abscissas();
@@ -10037,6 +10057,7 @@ impl Menus {
                     s.cursor += 1;
                 }
                 s.lit_marker = true;
+                s.arrow_time = 0.0;
             }
             Input::Top => {
                 let s = &mut self.telemetry_state;
@@ -10076,6 +10097,7 @@ impl Menus {
             return;
         }
         let s = &mut self.telemetry_state;
+        s.arrow_time += dt;
         s.time_of_blinks += dt;
         if s.time_of_blinks > 0.5 {
             s.lit_marker = !s.lit_marker;
@@ -12227,6 +12249,26 @@ mod tests {
             assert_eq!(m.game.pits(), pits, "region {region} eb30 {eb30}");
             m.game.state = Door::Menus;
         }
+    }
+
+    /// `FUN_1001aa00` repeats held ←/→ every 0.1 s; a tap moves at once and restarts the count.
+    #[test]
+    fn held_arrows_33_repeat_every_tenth() {
+        let mut m = no_33(40);
+        m.step_with_keys(Input::Right, false, true);
+        assert_eq!(m.telemetry_state.cursor, 1, "the tap");
+        m.advance_telemetry(0.05);
+        m.step_with_keys(Input::Nothing, false, true);
+        assert_eq!(m.telemetry_state.cursor, 1, "before 0.1 s");
+        m.advance_telemetry(0.06);
+        m.step_with_keys(Input::Nothing, false, true);
+        assert_eq!(m.telemetry_state.cursor, 2, "at 0.1 s");
+        m.advance_telemetry(0.11);
+        m.step_with_keys(Input::Nothing, true, true);
+        assert_eq!(m.telemetry_state.cursor, 1, "left first");
+        m.advance_telemetry(0.11);
+        m.step_with_keys(Input::Nothing, false, false);
+        assert_eq!(m.telemetry_state.cursor, 1, "no key does not move");
     }
 
     #[test]

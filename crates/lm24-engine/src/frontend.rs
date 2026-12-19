@@ -6656,6 +6656,10 @@ impl Menus {
             // `DrawViewCar` (`0x1004d490`), sub-state 0: page 0 and line 0.
             self.car_setup_line = 0;
         }
+        if destination == CAR_SETUP_ADJUSTMENT {
+            // The first drawn frame of 27 (`FUN_1004c390`, `DAT_101ef624 == 0`): line 0.
+            self.car_setup_line = 0;
+        }
         if destination == SELECT_CAR {
             // The first drawn frame of 11 (`FUN_1003b7a0`, sub-state 0): the list (`FUN_1003b310`),
             // page 0, and the car `+0x20e04` if it is in the list (otherwise the first).
@@ -7477,7 +7481,11 @@ impl Menus {
     }
 
     /// Screen 27 (*Car Setup*, `FUN_1004bf50`), reader `FUN_1001b470`: ↑/↓ stop at the ends; ←/→
-    /// change the line (tyres, downforce and steering stop at the ends; the rest switches).
+    /// change the line (tyres, downforce and steering stop at the ends; the rest switches). The fuel
+    /// moves 0.01 per frame with ←/→ held, also on the exit frame. *Enter* and *Escape* go back to
+    /// the previous screen (40 if that was 27) and the return screen becomes 27 (type 5) or **13**
+    /// (`0x1004c1c5..0x1004c1e3`). The reader plays `0xb` only on *Enter*, but the screen change
+    /// (`FUN_10028050`) plays it again on both, so a single `0xb` is heard ([`Self::go_to`]).
     fn car_setup_27_screen(&mut self, e: Input, loaded: (bool, bool), p: &mut Vec<Request>) {
         let n = self.car_setup_27_lines();
         let eight = n == 8;
@@ -7527,9 +7535,8 @@ impl Menus {
                 self.previous = if self.game.session_kind == 5 {
                     CAR_SETUP_ADJUSTMENT
                 } else {
-                    CHAMPIONSHIP
+                    CHAMPIONSHIP_SEASON
                 };
-                return;
             }
             _ => {}
         }
@@ -13560,7 +13567,26 @@ mod tests {
             "line 1 of the 4-line form = speedometer"
         );
         m.run_step(Input::Confirm);
-        assert_eq!((m.screen, m.previous), (NEXT_RACE, CHAMPIONSHIP));
+        assert_eq!((m.screen, m.previous), (NEXT_RACE, CHAMPIONSHIP_SEASON));
+    }
+
+    /// `FUN_1004c390`/`FUN_1004bf50`: 27 opens on line 0; after 27 the *Back* of 40 returns to 13,
+    /// as before going there.
+    #[test]
+    fn screen_27_opens_on_line_0_and_40_returns_to_13() {
+        let mut m = Menus::default();
+        m.campaign.region = 1;
+        m.go_to(CHAMPIONSHIP_SEASON);
+        m.go_to(NEXT_RACE);
+        m.car_setup_line = 3;
+        m.go_to(CAR_SETUP_ADJUSTMENT);
+        assert_eq!(m.car_setup_line, 0);
+        m.previous = NEXT_RACE;
+        m.run_step(Input::Return);
+        assert_eq!((m.screen, m.previous), (NEXT_RACE, CHAMPIONSHIP_SEASON));
+        m.blocks[NEXT_RACE as usize].selected = 3;
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, CHAMPIONSHIP_SEASON, "the Back of 40");
     }
 
     #[test]

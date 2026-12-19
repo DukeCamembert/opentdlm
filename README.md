@@ -1,5 +1,7 @@
 # Open TDLM
 
+![Open TDLM](.github/cover.jpg)
+
 ## What this is
 
 A rewrite of *Le Mans 24 Hours* / *Test Drive: Le Mans* (PC, Infogrames / Eutechnyx, 1999) in Rust,
@@ -8,7 +10,9 @@ a copy of the game that you supply.
 
 The aim is behaviour identical to the original: physics, AI, timing, HUD, menus and sound were
 rebuilt from the original program and checked against it, quirks included. Differences are limited
-to the list under [Changes from the original](#changes-from-the-original).
+to the list under [Changes from the original](#changes-from-the-original). The [wiki](https://github.com/DukeCamembert/opentdlm/wiki) has the
+[improvements over the original](https://github.com/DukeCamembert/opentdlm/wiki/Improvements-over-the-main-game)
+and the [version history](https://github.com/DukeCamembert/opentdlm/wiki/Version-history).
 
 **This repository contains no game code, assets or extracted files.** Single-player and offline
 only.

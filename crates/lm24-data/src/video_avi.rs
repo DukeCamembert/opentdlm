@@ -550,7 +550,7 @@ impl Ffmpeg {
 
     /// The first line of `ffmpeg -version` (so the report says what was used).
     pub fn version(&self) -> Result<String, VideoError> {
-        let output = Command::new(&self.path)
+        let output = ffmpeg_command(&self.path)
             .arg("-hide_banner")
             .arg("-version")
             .stdin(Stdio::null())
@@ -569,6 +569,21 @@ impl Ffmpeg {
             .trim()
             .to_string())
     }
+}
+
+/// The command that starts FFmpeg. On Windows, with `CREATE_NO_WINDOW`: the release game has no
+/// console (`no-console`), and without this flag every start of `ffmpeg.exe` (a console program)
+/// opened a new command prompt window, which also delayed the video.
+fn ffmpeg_command(exe: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
 }
 
 /// Where to look for the decoder. It is a structure so the tests can ask for a search with nothing.
@@ -940,7 +955,7 @@ impl FfmpegReader {
         path: &Path,
         frame_size: usize,
     ) -> Result<FfmpegReader, VideoError> {
-        let mut child = Command::new(ffmpeg.path())
+        let mut child = ffmpeg_command(ffmpeg.path())
             .arg("-nostdin")
             .arg("-hide_banner")
             .arg("-v")
@@ -1227,7 +1242,7 @@ impl FfmpegReaderAudio {
         path: &Path,
         audio: &InfoAudio,
     ) -> Result<FfmpegReaderAudio, VideoError> {
-        let mut cmd = Command::new(ffmpeg.path());
+        let mut cmd = ffmpeg_command(ffmpeg.path());
         cmd.arg("-nostdin")
             .arg("-hide_banner")
             .arg("-v")

@@ -12,7 +12,7 @@
 //!   and the replay ends (`0x47a53a`, `0x47a594`, `0x47b441`) start playing it (`4bdb1c = 3`); the
 //!   `.rac` that would store it is switched off (`0x42bd0b`). With no player, it is not ported.
 
-use lm24_engine::input::Device;
+use lm24_engine::input::{Device, InputState, Mapping};
 
 use crate::race::Race;
 use crate::frame::{Weather, Clock};
@@ -39,12 +39,45 @@ struct Start {
     weather: Weather,
 }
 
+/// The player input the step reads: the keyboard (and the gamepad buttons, in the same device), the
+/// gamepad mapping, the steering wheel alongside and the device in use. The original records the
+/// whole input of the step (`FUN_0042db20`); recording only the device left the wheel and the
+/// gamepad read live during the replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecordedInput {
+    device: Device,
+    controller: Option<Mapping>,
+    steering_wheel: Option<(Device, Mapping)>,
+    analog_in_usage: bool,
+    keyboard_in_usage: bool,
+}
+
+impl RecordedInput {
+    fn from(e: &InputState) -> Self {
+        Self {
+            device: e.device.clone(),
+            controller: e.controller.clone(),
+            steering_wheel: e.steering_wheel.clone(),
+            analog_in_usage: e.analog_in_usage,
+            keyboard_in_usage: e.keyboard_in_usage,
+        }
+    }
+
+    fn put_into(&self, e: &mut InputState) {
+        e.device = self.device.clone();
+        e.controller = self.controller.clone();
+        e.steering_wheel = self.steering_wheel.clone();
+        e.analog_in_usage = self.analog_in_usage;
+        e.keyboard_in_usage = self.keyboard_in_usage;
+    }
+}
+
 /// The recording and the playback.
 #[derive(Default)]
 pub struct Replay {
     start: Option<Box<Start>>,
     /// The inputs that change, with the step in which they change.
-    inputs: Vec<(usize, Device)>,
+    inputs: Vec<(usize, RecordedInput)>,
     saved: usize,
     /// The next step to play; `None` = not playing.
     this_step: Option<usize>,
@@ -77,7 +110,7 @@ impl Replay {
             let i = self.this_step.unwrap_or(0);
             let k = self.inputs.partition_point(|(n, _)| *n <= i);
             if let Some((_, d)) = k.checked_sub(1).and_then(|k| self.inputs.get(k)) {
-                c.player.input.device = d.clone();
+                d.put_into(&mut c.player.input);
             }
             self.this_step = Some(i + 1);
             return;
@@ -94,9 +127,9 @@ impl Replay {
                 weather: f.weather.clone(),
             }));
         }
-        let d = &c.player.input.device;
-        if self.inputs.last().is_none_or(|(_, u)| u != d) {
-            self.inputs.push((self.saved, d.clone()));
+        let d = RecordedInput::from(&c.player.input);
+        if self.inputs.last().is_none_or(|(_, u)| *u != d) {
+            self.inputs.push((self.saved, d));
         }
         self.saved += 1;
     }
@@ -211,5 +244,56 @@ mod tests {
         assert_eq!(run_step(&mut r, &mut c, &mut f), saved[0], "back to the start");
         assert!(r.finish(&mut c) && !r.playing());
         assert!(!c.replay_4bc816 && c.player.car.pos == end);
+    }
+
+    /// Driven only with the wheel: during the replay the app puts the (idle) wheel back live before
+    /// each step, as it does every frame; the replay must give the recorded wheel and go through the
+    /// same positions.
+    #[test]
+    fn replay_redoes_the_steering_wheel() {
+        use lm24_engine::input::{AXIS_X, AXIS_Z, MAX_AXIS};
+        let root = lm24_core::game_dir::root();
+        let Ok(world) = lm24_engine::world::World::from_install(&root, 2) else {
+            return;
+        };
+        let mut c = Race::from_world(
+            &world,
+            &root,
+            "LMCAR02",
+            1,
+            lm24_engine::frontend::RaceDuration::WithoutLimit,
+        );
+        c.session.dat_6ea98c = 1;
+        c.release_start();
+        c.player.count = -1;
+        let mut f = FrameBinding::new(FrameConfig::default(), Weather::default());
+        let mut r = Replay::default();
+        let idle = Device { analog: true, ..Device::new() };
+        let live = |c: &mut Race, d: Device| {
+            c.player.input.device = Device::new();
+            c.player.input.steering_wheel = Some((d, Mapping::modern_steering_wheel()));
+            c.player.input.update_device_in_usage();
+        };
+        let run_step = |r: &mut Replay, c: &mut Race, f: &mut FrameBinding| {
+            r.before_step(c, f);
+            c.smoke.rng = f.rng;
+            c.smoke.rand_below = lm24_engine::ai::Draw::from_state(f.rng_weather.state);
+            crate::simulation_binding::call_with(c, 1);
+            f.rng = c.smoke.rng;
+            f.rng_weather = Generator::with_state(c.smoke.rand_below.state());
+            c.player.car.pos
+        };
+        let mut saved = Vec::new();
+        for n in 0..600 {
+            let steer = if n / 100 % 2 == 0 { 0 } else { -0x300 };
+            live(&mut c, idle.clone().with_axis(AXIS_Z, MAX_AXIS).with_axis(AXIS_X, steer));
+            saved.push(run_step(&mut r, &mut c, &mut f));
+        }
+        assert!(saved[0] != saved[599], "the player moved with the wheel");
+        assert!(r.begin(&mut c, &mut f));
+        for (n, g) in saved.iter().enumerate() {
+            live(&mut c, idle.clone());
+            assert_eq!(run_step(&mut r, &mut c, &mut f), *g, "step {n}");
+        }
     }
 }

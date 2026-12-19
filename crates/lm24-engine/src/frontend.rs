@@ -5919,6 +5919,11 @@ pub struct Menus {
     /// The header of the game selected on screen 20 (`DAT_101e2d6c`, `Save: <ctime>`), read by the
     /// host ([`Request::ReadGameHeader`] → [`Menus::set_header`]).
     pub save_header: Option<String>,
+    /// The text of the *Empty* item of screen 20 in the current language
+    /// (`PTR_s_Empty_1008629c[DAT_1024f0c0]`): a new name is compared with it (`DrawSaveGameMenu`,
+    /// `__strcmpi` against every list entry). The engine only knows English; the app sets the
+    /// translation read from `frontend.dll`.
+    pub empty_in_language: String,
     /// One of the 15 [`NAME_CODES`] was accepted on screen 45 (`DAT_101e2e10`).
     pub accepted_code: bool,
     /// `DAT_101e28f0` (`makeitpeasy` = `true`, `makeitnormal` = `false`): easy difficulty.
@@ -6068,6 +6073,7 @@ impl Default for Menus {
             duration_le_mans: 0,
             saved_games: Vec::new(),
             save_header: None,
+            empty_in_language: "Empty".to_string(),
             accepted_code: false,
             easy: false,
             prevoff: false,
@@ -8869,12 +8875,12 @@ impl Menus {
             '^' if n > 1 => {
                 let name = name.clone();
                 // `0x10044c60`: the name is compared (`__strcmpi`) with every entry of the list,
-                // *Empty* included.
+                // *Empty* (in the current language) included.
                 if self
                     .saved_games
                     .iter()
                     .any(|j| j.eq_ignore_ascii_case(&name))
-                    || name.eq_ignore_ascii_case("Empty")
+                    || name.eq_ignore_ascii_case(&self.empty_in_language)
                 {
                     p.extend(self.show_message(10));
                 } else {
@@ -13045,6 +13051,26 @@ mod tests {
         m.save_mode = Some(SaveMode::Load);
         let texts: Vec<String> = m.items().iter().map(|i| m.item_text(i)).collect();
         assert_eq!(texts, ["DUKE", "OUTRO", "Back"]);
+    }
+
+    /// A new name on screen 20 is compared with the *Empty* of the current language
+    /// (`DrawSaveGameMenu`): in French "Vide" already exists and "Empty" does not.
+    #[test]
+    fn screen_20_new_name_compares_with_translated_empty() {
+        let mut m = menus();
+        m.player_name = "VIDE".into();
+        m.empty_in_language = "Vide".into();
+        m.execute(Action::OpenSave(SaveMode::Save), &mut Vec::new());
+        m.run_step(Input::Confirm);
+        assert_eq!(m.save_name.as_deref(), Some("VIDE"));
+        assert_eq!(m.written_char('^'), vec![Request::Message(10)]);
+        for _ in 0..4 {
+            m.written_char('#');
+        }
+        for c in "EMPTY".chars() {
+            m.written_char(c);
+        }
+        assert_eq!(m.written_char('^'), vec![Request::SaveAs("EMPTY".into())]);
     }
 
     #[test]

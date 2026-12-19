@@ -3775,6 +3775,11 @@ pub fn frontend_step(
     frontend.0.menus.advance_records(time.delta_secs());
     // Screen 33: the blink, the exit of the left panel and the curtain of the right one.
     frontend.0.menus.advance_telemetry(time.delta_secs());
+    // Screen 20 compares a new name with the *Empty* of the current language (`DrawSaveGameMenu`).
+    let empty = crate::translations::translate("Empty", frontend.0.menus.options.language);
+    if frontend.0.menus.empty_in_language != empty {
+        frontend.0.menus.empty_in_language = empty;
+    }
     // The scrolling of the list in fixed 1/60 s steps (16 ms), like screen 18.
     let dt_ms = 16;
     let h_list = lmf_fonts

@@ -874,7 +874,10 @@ pub fn draw_email(
     mut state: Local<EmailState>,
 ) {
     let menus = &frontend.0.menus;
-    let no_9 = in_input_box(menus) && (menus.box_.is_none() || in_signature(menus));
+    // The *End of Season* notice ([`crate::trophies`]) covers the inbox.
+    let no_9 = in_input_box(menus)
+        && menus.end_of_season_notice.is_none()
+        && (menus.box_.is_none() || in_signature(menus));
     if pieces.is_empty() {
         if let Some(r) = root_dir.iter().next() {
             for i in 0..PIECES {

@@ -423,6 +423,9 @@ pub struct Sound {
     pub channels: u32,
     /// The car model of the player (`DAT_004bd988`); `None` without a player (type 8).
     pub player_model: Option<String>,
+    /// The *Sound Vol* (`[0x6eac10]`): the volume that `SoundSetVolume([0x6eac10])` restores
+    /// after the half volume of the opening ([`Self::half_in_opening`]).
+    pub screen_2_volume: f32,
 }
 
 impl Sound {
@@ -460,6 +463,7 @@ impl Sound {
             effects_ai: BTreeMap::new(),
             channels: options.channels,
             player_model: None,
+            screen_2_volume: 1.0,
         };
         sound.effects.sounds = sound.fonts.as_ref().map(|f| f.sounds.clone());
         sound.apply_volumes(options);
@@ -902,8 +906,24 @@ impl Sound {
 
     /// The volumes of screen 2 in the race. `RaceFrame` calls `sound_SetVolume([0x6eac10])`.
     pub fn apply_volumes(&mut self, options: &RaceSoundOptions) {
-        self.scene.master_volume = options.sound_volume.clamp(0.0, 1.0);
+        self.screen_2_volume = options.sound_volume.clamp(0.0, 1.0);
+        self.scene.master_volume = self.screen_2_volume;
         self.set_commentator_volume(options.commentary_volume);
+    }
+
+    /// The variants 3/4/5 (`FUN_00426ad0` `0x426ae9`, `FUN_00426fa0` `0x426fb9`,
+    /// `FUN_00426d20` `0x426d39`) call `SoundSetVolume(0.5)` when the *Sound Vol* `[0x6eac10]`
+    /// is above `[0x49acfc]` = 0.5 (`FCOMP`, `AND AH,0x41`: strictly greater).
+    pub fn half_in_opening(&mut self) {
+        if self.screen_2_volume > 0.5 {
+            self.scene.master_volume = 0.5;
+        }
+    }
+
+    /// `SoundSetVolume([0x6eac10])`: the Esc of the opening (`0x45113c`) and its end on its own
+    /// (`FUN_0040ddc0` `0x40dff9`).
+    pub fn restore_screen_2_volume(&mut self) {
+        self.scene.master_volume = self.screen_2_volume;
     }
 
     /// `com_SetVolume(v)`: in `com_Open` with the *Commentary Vol* (`base+0x20c60`, `0x100018bf`)
@@ -916,7 +936,9 @@ impl Sound {
     /// The master volume changed in the pause menu (`sound_SetVolume(v/100)`,
     /// `0x4726d0`/`0x472740`).
     pub fn set_volume_master(&mut self, v: f32) {
-        self.scene.master_volume = v.clamp(0.0, 1.0);
+        // The pause menu writes `[0x6eac10]` and calls `SoundSetVolume` with it.
+        self.screen_2_volume = v.clamp(0.0, 1.0);
+        self.scene.master_volume = self.screen_2_volume;
     }
 
     /// `SoundPause(pause)` (`P::PauseSound`). Pauses/resumes every channel of the race.
@@ -1541,6 +1563,7 @@ mod tests {
             effects_ai: BTreeMap::new(),
             channels: SoundOptions::default().channels,
             player_model: None,
+            screen_2_volume: 1.0,
         };
         sound.apply_volumes(&choice);
         assert_eq!(sound.scene.master_volume, 0.25);
@@ -1596,6 +1619,7 @@ mod tests {
             effects_ai: BTreeMap::new(),
             channels: SoundOptions::default().channels,
             player_model: None,
+            screen_2_volume: 1.0,
         };
         sound.scene.log_effect(0x30, vec![100; 64], 22_050);
         let mut car = lm24_data::car_sim::CarState::at_rest();
@@ -1637,6 +1661,7 @@ mod tests {
             effects_ai: BTreeMap::new(),
             channels: SoundOptions::default().channels,
             player_model: None,
+            screen_2_volume: 1.0,
         };
         sound.scene.log_effect(0x30, vec![100; 64], 22_050);
         let e = Effect {
@@ -1861,6 +1886,28 @@ mod tests {
     }
 
 
+    /// The opening of 3/4/5 lowers the volume to 0.5 only above 0.5; the Esc and the end
+    /// on its own restore the *Sound Vol*; the pause menu changes it and that becomes the restored one.
+    #[test]
+    fn the_opening_lowers_the_volume_to_half_and_restores_sound_vol() {
+        let mut sound = test_sound();
+        sound.apply_volumes(&RaceSoundOptions { sound_volume: 0.8, ..Default::default() });
+        sound.half_in_opening();
+        assert_eq!(sound.scene.master_volume, 0.5);
+        sound.restore_screen_2_volume();
+        assert_eq!(sound.scene.master_volume, 0.8);
+        sound.apply_volumes(&RaceSoundOptions { sound_volume: 0.5, ..Default::default() });
+        sound.half_in_opening();
+        assert_eq!(sound.scene.master_volume, 0.5, "0.5 is not above 0.5");
+        sound.apply_volumes(&RaceSoundOptions { sound_volume: 0.3, ..Default::default() });
+        sound.half_in_opening();
+        assert_eq!(sound.scene.master_volume, 0.3, "below half it stays");
+        sound.set_volume_master(0.9);
+        sound.half_in_opening();
+        sound.restore_screen_2_volume();
+        assert_eq!(sound.scene.master_volume, 0.9);
+    }
+
     fn test_sound() -> Sound {
         Sound {
             scene: Scene::new(Format::FROM_ORIGINAL),
@@ -1880,6 +1927,7 @@ mod tests {
             effects_ai: BTreeMap::new(),
             channels: SoundOptions::default().channels,
             player_model: None,
+            screen_2_volume: 1.0,
         }
     }
 

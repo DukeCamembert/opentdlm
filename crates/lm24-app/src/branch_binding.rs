@@ -702,6 +702,11 @@ pub struct BranchesInRace {
     pub pos_call_step: u32,
     /// How many times the restart armed the opening again ([`Self::restart_opening`]).
     pub restarts: u32,
+    /// The type variant ran (the load or the restart): in 3/4/5 the volume drops to half
+    /// (`FUN_00426ad0/26fa0/26d20`); the frame applies it when there is sound.
+    pub half_volume_requested: bool,
+    /// Opening 1 ended on its own (`FUN_0040ddc0` `0x40dff9`): the volume goes back to `[0x6eac10]`.
+    pub volume_to_restore: bool,
 }
 
 impl BranchesInRace {
@@ -739,6 +744,8 @@ impl BranchesInRace {
             pit_effects: EffectsRealPit::default(),
             pos_call_step: 0,
             restarts: 0,
+            half_volume_requested: true,
+            volume_to_restore: false,
         }
     }
 
@@ -791,6 +798,8 @@ impl BranchesInRace {
             self.session_kind,
             self.running_intro()
         );
+        // `0x4668a0` runs the type variant again, which lowers the volume again.
+        self.half_volume_requested = true;
         if self.opening == 0 {
             return;
         }
@@ -885,6 +894,11 @@ pub fn opening_step(r: &mut BranchesInRace, c: &mut Race, skip: bool) -> bool {
                 lines = std::mem::take(&mut fx.with_play);
             }
             c.stop_commentary |= skipped;
+            // The opening ending on its own restores the volume (`0x40dff9`); skipping it with a
+            // key (`0x451227` Enter/button) does not, as in the original.
+            if !skipped && !r.intro1.active {
+                r.volume_to_restore = true;
+            }
             if !skipped {
                 // `0x4515bf` and, with the opening finished in this frame, the 2nd block
                 // (`0x4515d7`).

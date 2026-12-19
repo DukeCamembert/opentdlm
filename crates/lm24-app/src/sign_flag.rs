@@ -360,6 +360,21 @@ pub struct SystemState {
 #[derive(Component)]
 pub struct SignFlagPiece;
 
+/// `RaceFrame` does not run the race drawing (nor the hook `FUN_004031c0`, which calls
+/// `FUN_00416b20`) on this frame, so there is no flag:
+/// - on the record name screen (`0x4bc81c`): that branch clears to black and only draws the player
+///   car and `DrawNameEntry` (`0x40a780`);
+/// - in the replay, with `0x6ea990` other than 0/10, or on the result screen (`DAT_006c15dc`):
+///   there `RaceFrame` only clears and draws the list (`0x405840` in types 1-5, `0x40c200` in
+///   9/10/11).
+fn without_race_hook(
+    phase: Option<&crate::menus::Phase>,
+    frame: Option<&crate::start::FrameState>,
+) -> bool {
+    phase == Some(&crate::menus::Phase::RecordName)
+        || frame.is_some_and(|f| f.sub_replay || !matches!(f.sub_kind, 0 | 10) || f.engine_screen)
+}
+
 /// Advances the choice once per drawn frame and draws the flag over the scene.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_sign_flag(
@@ -370,6 +385,7 @@ pub fn draw_sign_flag(
     intro: Option<Res<crate::race_intro::RaceIntro>>,
     branches: Option<Res<crate::branch_binding::BranchesInRace>>,
     frame: Option<Res<crate::start::FrameState>>,
+    phase: Option<Res<crate::menus::Phase>>,
     window: Query<&Window>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<ColorMaterial>>>,
@@ -384,11 +400,7 @@ pub fn draw_sign_flag(
     // `FUN_004031c0` does not call `FUN_00416b20` while the intro runs.
     let in_intro = intro.as_deref().is_some_and(|i| i.active)
         || branches.as_deref().is_some_and(|r| r.running_intro());
-    // Nor in the replay, nor with `0x6ea990` other than 0/10, nor with the camera car in the pit
-    // lane.
-    let closed = frame
-        .as_deref()
-        .is_some_and(|f| f.sub_replay || !matches!(f.sub_kind, 0 | 10) || f.engine_screen);
+    let closed = without_race_hook(phase.as_deref(), frame.as_deref());
     if in_intro || closed || race.0.player.laps.progress.meta_flag() {
         return;
     }
@@ -477,6 +489,20 @@ mod tests {
         let mut b = FlagChoice::default();
         b.run_step(&e);
         (b.kind, b.ripple, b.retention)
+    }
+
+    /// The record name screen has no race drawing: the flag does not appear (owner report,
+    /// 2026-12-19: the chequered flag stayed over the name screen).
+    #[test]
+    fn name_screen_and_result_screen_have_no_flag() {
+        use crate::menus::Phase;
+        use crate::start::FrameState;
+        let race = FrameState::default();
+        assert!(!without_race_hook(Some(&Phase::Race), Some(&race)));
+        assert!(without_race_hook(Some(&Phase::RecordName), Some(&race)));
+        assert!(without_race_hook(Some(&Phase::RecordName), None));
+        let result = FrameState { engine_screen: true, ..race };
+        assert!(without_race_hook(Some(&Phase::Race), Some(&result)));
     }
 
     #[test]

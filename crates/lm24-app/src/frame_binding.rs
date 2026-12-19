@@ -1029,7 +1029,11 @@ impl FrameEffects for AppEffects<'_> {
         }
     }
     fn volume_sound(&mut self) {
-        // `sound_SetVolume([0x6eac10])`: the volume was already applied when `Sound` opened.
+        // `sound_SetVolume([0x6eac10])` (the Esc of the opening, `0x45113c`): undoes the half
+        // volume.
+        if let Some(sound) = self.sound.as_deref_mut() {
+            sound.restore_screen_2_volume();
+        }
         self.output.applied_volume = true;
     }
     fn music(&mut self, p: crate::music::MusicRequest) {
@@ -1359,6 +1363,7 @@ pub fn run_frame(
         clear_end(state, fx);
     }
     playback_step(state, fx);
+    opening_volume(state.session_kind, fx);
     // The restart (`0x4668a0` -> `FUN_004235d0`) sets `0x4a92c5 = 1` again in the middle of the
     // frame: the value read before must not overwrite it.
     if fx.branches.restarts != restarts {
@@ -1426,6 +1431,22 @@ fn exit_from_screen_1_5(
         state.automatic_driver = false;
     }
     state.engine_screen = fx.screen.c15dc != 0;
+}
+
+/// The half volume in the openings of 3/4/5 (requested by the type variant, at load
+/// and at restart) and the restore when opening 1 ends on its own. Without sound the request waits.
+fn opening_volume(session_kind: i32, fx: &mut AppEffects<'_>) {
+    let Some(sound) = fx.sound.as_deref_mut() else {
+        return;
+    };
+    if std::mem::take(&mut fx.branches.half_volume_requested) && matches!(session_kind, 3..=5) {
+        sound.half_in_opening();
+        println!("sound: opening of type {session_kind}, master volume {}", sound.scene.master_volume);
+    }
+    if std::mem::take(&mut fx.branches.volume_to_restore) {
+        sound.restore_screen_2_volume();
+        println!("sound: end of the opening, master volume {}", sound.scene.master_volume);
+    }
 }
 
 /// The replay after each frame: starts with `4bc816` (the arrival of the cups and the *REPLAY* of

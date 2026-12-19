@@ -2899,6 +2899,25 @@ impl Game {
         self.frontend_exit_sky = Some(0);
     }
 
+    /// **The tyres when signing in the 24 Hours** (the end of `FUN_10055ee0`, the *Yes* of *Sign
+    /// for Team*): `+0x20e64` comes from the globals of the drawn `june.ws` condition
+    /// ([`Game::june_ws_weather`]): lightning -> 3 (*Wets*); no rain -> 1 (*Soft Slicks*); rain with
+    /// `RainDensity != 0x4b0` -> 3; rain `0x4b0` -> 2 (*Intermediates*). It is written even with no
+    /// e-mail selected (outside the `if (-1 < DAT_1024dcbd)`).
+    pub fn tires_of_24h_signing(&mut self) {
+        let t = &self.june_ws_weather;
+        let i = if t.lightning != 0 {
+            3
+        } else if t.rain == 0 {
+            1
+        } else if t.rain_density != 0x4b0 {
+            3
+        } else {
+            2
+        };
+        self.adjustments.tires = Tires::ALL[i];
+    }
+
     /// The race tuning. The original's gate saves the player's 4 fields (`FUN_1001c720`),
     /// overwrites them and the return restores them (`FUN_1001c770`); here the player's settings
     /// are never overwritten.
@@ -4356,6 +4375,9 @@ impl Championship {
             k.player_team = reg.player_team();
             k.view_team = reg.view_team();
             k.selected = reg.selected() as usize;
+            // `+0x03` (`DAT_1022e9af`, the list scroll): `UnpackCareerSave` does not touch it
+            // (`FUN_10020640` only increments `+0x00`/`+0x02`), so the saved value stays.
+            k.first_visible = usize::from(reg.trailer_byte(lm24_data::sav::TR_SCROLL));
             k.emails = reg
                 .records()
                 .iter()
@@ -4562,6 +4584,13 @@ impl Championship {
             for i in 0..RACES_PER_CUP {
                 b[o + VICTORY_STAGE + i] = self.cup_victory[k][i] as u8;
             }
+        }
+        // The 3 extra offer flags (`DAT_1024e1c4/c8/cc`, dwords at the end of the tail): block 2
+        // is the frontend memory as it is, so they go in the `.sav` the way `from_sav` reads them.
+        use lm24_data::saves_and_replays::{TAIL_OFFER_FLAGS_OFFSET, TAIL_OFFER_FLAG_COUNT};
+        for (i, &v) in self.extra_offers.iter().take(TAIL_OFFER_FLAG_COUNT).enumerate() {
+            let o = tail + TAIL_OFFER_FLAGS_OFFSET + i * 4;
+            b[o..o + 4].copy_from_slice(&u32::from(v).to_le_bytes());
         }
         b
     }
@@ -4905,6 +4934,12 @@ impl Championship {
             4 => (text(&WITHDRAWAL_SUBJECT), 58 + (rand.rand() & 7) as u8),
             8 => (text(&WELCOME_SUBJECT), CLASS_8_CARDS[(rand.rand() % 2) as usize]),
             9 => (text(&BYE_SUBJECT_BYE), CLASS_9_CARDS[(rand.rand() % 6) as usize]),
+            // The last branch: `0x10071f0c[rand() % 0x10071d54[i] + i]`, `i` = the position of the
+            // class in the table `0x10071d3c` (10..15); the counts are all 1, the letter is fixed.
+            c if EXTRA_OFFER_CLASSES.contains(&c) => {
+                let _ = rand.rand();
+                (cheat_car_subject_in(team, language), CHEAT_CAR_CARDS[usize::from(c - 10)])
+            }
             _ => return,
         };
         k.emails.push(Email {
@@ -5030,6 +5065,10 @@ impl Championship {
                 k.round_points[0][round] = 0;
                 continue;
             }
+            // The mark is added before knowing whether the team is in the standings (`0x1022eb20`).
+            if i32::from(k.player_team) == t {
+                k.note_sum += 100 - (i as i32 * 100) / (n as i32 - 1);
+            }
             let Some(j) = k
                 .standings
                 .iter()
@@ -5038,9 +5077,6 @@ impl Championship {
             else {
                 continue;
             };
-            if i32::from(k.player_team) == t {
-                k.note_sum += 100 - (i as i32 * 100) / (n as i32 - 1);
-            }
             k.round_points[j][round] = points as u8;
             k.standings[j].points += points;
         }
@@ -5809,6 +5845,12 @@ pub struct Menus {
     pub screen: u8,
     /// `DAT_101e29a0`: the previous screen (Escape / "Main Menu" returns here).
     pub previous: u8,
+    /// `DAT_101e29a0 == 0x21` on arrival at Championship screen 12: set by the exit of 33
+    /// (`FUN_10049e80`). No screen on the path 12 -> 14 -> race -> 14/33 -> 12 writes `29a0` again
+    /// (*View Car* `ViewCarAction` does not and 14 only exits to 12), so the mark is only cleared
+    /// when leaving 12 for another screen (all those exits write it). The rewrite's *previous*
+    /// changes on every screen and cannot be used for this.
+    pub email_from_telemetry: bool,
     /// The blocks of the 50 screens (`0x294` each).
     pub blocks: Vec<ScreenBlock>,
     /// The state shared with the race.
@@ -5836,6 +5878,9 @@ pub struct Menus {
     /// How long the message has been on screen, in ms (`DAT_101e29d8`, in frames in the original:
     /// it closes after `3 × fps` frames, 3 s).
     pub message_ms: u32,
+    /// The ***End of Season*** notice in progress: how many seconds it has been on screen (`None` =
+    /// none). See [`Menus::open_end_of_season_notice`].
+    pub end_of_season_notice: Option<f32>,
     /// Save and quit (`DAT_101e2e18`): "Yes" of *Save Game Before Quitting?* goes to screen 20 with
     /// this flag; once saved, the game quits when message 1 closes.
     pub exit_after_of_save: bool,
@@ -5984,6 +6029,7 @@ impl Default for Menus {
         Self {
             screen: MAIN_MENU,
             previous: MAIN_MENU,
+            email_from_telemetry: false,
             blocks,
             game: Game::default(),
             campaign: Championship::default(),
@@ -5995,6 +6041,7 @@ impl Default for Menus {
             box_highlight: false,
             message: None,
             message_ms: 0,
+            end_of_season_notice: None,
             exit_after_of_save: false,
             save_mode: None,
             n3_lap_qualifying: false,
@@ -6453,6 +6500,9 @@ impl Menus {
         if !between_9_and_12 {
             self.previous = vinha;
         }
+        if matches!(vinha, EMAIL_LIST | EMAIL) && !matches!(destination, EMAIL_LIST | EMAIL | VIEW_CAR) {
+            self.email_from_telemetry = false;
+        }
         self.screen = destination;
         if destination == CHAMPIONSHIP {
             println!("{}", self.campaign.summary());
@@ -6681,6 +6731,13 @@ impl Menus {
         self.frames += 1;
         self.campaign.language = self.options.language;
         let mut p = Vec::new();
+        // The *End of Season* loop runs nothing else: only Esc cuts it.
+        if self.end_of_season_notice.is_some() {
+            if input == Input::Return {
+                p.extend(self.close_end_of_season_notice());
+            }
+            return p;
+        }
         if self.box_.is_some() {
             self.handle_box(input, &mut p);
             return p;
@@ -6732,24 +6789,32 @@ impl Menus {
 
     /// The generic navigation (`FUN_1001aa00`):
     ///
-    /// - ↑/↓ stop at the ends (no wrap) and play sound `0xc` only when they move;
+    /// - ↑/↓ stop at the ends (no wrap) and play sound `0xc` only when they move (on screens 9/12
+    ///   the sound is different: [`Menus::mail_key_sound`]);
     /// - Enter confirms the selected item;
     /// - Escape chooses the last item and plays `0xb`.
     fn navigate_list(&mut self, e: Input, p: &mut Vec<Request>) {
         let n = self.items().len();
         match e {
+            // On screens 9/12 the sound already played on entry ([`Menus::mail_key_sound`]).
             Input::Top => {
+                let mail = matches!(self.screen, EMAIL_LIST | EMAIL);
                 let b = self.mut_block();
                 if b.selected > 0 {
                     b.selected -= 1;
-                    p.push(Request::Sound(MOVE_SOUND));
+                    if !mail {
+                        p.push(Request::Sound(MOVE_SOUND));
+                    }
                 }
             }
             Input::Low => {
+                let mail = matches!(self.screen, EMAIL_LIST | EMAIL);
                 let b = self.mut_block();
                 if b.selected + 1 < n {
                     b.selected += 1;
-                    p.push(Request::Sound(MOVE_SOUND));
+                    if !mail {
+                        p.push(Request::Sound(MOVE_SOUND));
+                    }
                 }
             }
             Input::Confirm => {
@@ -6812,7 +6877,9 @@ impl Menus {
                         self.campaign.new_season(r, &mut self.game.attract_prng);
                         println!("screen 28: DAT_1023e4b8 = {} and new season (region {r})", mode != 0);
                     }
-                    p.extend(self.go_to(EMAIL));
+                    // `DAT_101f9930 = 0xc` with `DAT_101ef624 = 0`: 12 is entered again and opens
+                    // on the list (`DrawMailScreen`: `DAT_101e2e8c == 0` -> `DAT_101e3841 = 1`).
+                    p.extend(self.go_to(EMAIL_LIST));
                     self.previous = SELECT_MODE;
                 } else {
                     self.game.mode_le_mans_1024de40 = u32::from(mode);
@@ -6856,8 +6923,10 @@ impl Menus {
                         .collect::<Vec<_>>()
                 );
                 // `FUN_1004c660` (update of 42): *New Endurance* → `DAT_101f9930 = 0x1c` (28), *New
-                // Sprint* → `0xc` (12).
-                p.extend(self.go_to(if region >= 1 { SELECT_MODE } else { EMAIL }));
+                // Sprint* → `0xc` (12). 12 is entered again (`DAT_101ef624 = 0`) and opens on the
+                // **list** (`DrawMailScreen`: `DAT_101e2e8c == 0` -> `DAT_101e3841 = 1`): in the
+                // rewrite, screen 9.
+                p.extend(self.go_to(if region >= 1 { SELECT_MODE } else { EMAIL_LIST }));
             }
             Action::ContinueSeason(region) => {
                 // `FUN_1004c660`, *Continue*: `DAT_1021f200` = career, destination `DAT_101f9930 =
@@ -7088,6 +7157,21 @@ impl Menus {
         // `+0x20e48` becomes 0 (`0x1002277b`).
         self.game.fields.e44 = round.e44;
         self.game.qualifying_laps = 0;
+        // `0x100227a0`: `+0x20e58 = 0x10209a2c[round]`, the `june.ws` condition the race runs (the
+        // gate had set it to 0), as in qualifying.
+        if round.track != 0 {
+            self.game.fields.e58 = round.e58;
+        }
+        // `+0x20c74` = the career; in the Sprint, `+0x20e68/6c/78` = 0.5/1/1 (the start of the
+        // function).
+        self.game.players = u32::from(self.campaign.region);
+        if sprint {
+            self.game.one_player = OnePlayer {
+                e78: 1,
+                e6c: 1,
+                e68: 0.5,
+            };
+        }
         self.factors_is_championship_mode();
         self.championship_sky();
     }
@@ -7121,7 +7205,9 @@ impl Menus {
                     }
                     (BoxAction::SkipSeason, sim) => {
                         // `FUN_1004e9f0`: *Yes* → `e9b4 = e9b3`, promise cleared, stage by class
-                        // and `FUN_10021840` (the grid), round 0; *No* only closes. Both go to 13.
+                        // and `FUN_10021840` (the grid), round 0, and the *End of Season* notice
+                        // before 13 (Enter confirms, `DAT_1024e70c`: the notice waits); *No* only
+                        // closes and goes to 13.
                         self.box_ = None;
                         if sim {
                             let k = self.campaign.mut_career();
@@ -7131,8 +7217,10 @@ impl Menus {
                             k.round = 0;
                             let exist = self.teams_that_exist.clone();
                             self.campaign.draw_grid(&exist, &mut self.game.attract_prng);
+                            self.open_end_of_season_notice();
+                        } else {
+                            p.extend(self.go_to(CHAMPIONSHIP_SEASON));
                         }
-                        p.extend(self.go_to(CHAMPIONSHIP_SEASON));
                     }
                     (_, false) => {
                         // "No" (the default) closes the box.
@@ -7186,6 +7274,7 @@ impl Menus {
                     {
                         self.box_ = None;
                         self.campaign.sign_le_mans(&mut self.game.attract_prng);
+                        self.game.tires_of_24h_signing();
                         self.already_saved = false;
                         p.extend(self.go_to(EMAIL_LIST));
                         self.previous = SELECT_MODE;
@@ -7695,24 +7784,56 @@ impl Menus {
         p.extend(self.go_to(EMAIL));
     }
 
+    /// **The key sound of the two mailboxes** (screens 9 and 12 of the rewrite): `FUN_1001b200`,
+    /// which `UpdateMailScreen` (Championship) and `FUN_10056130` (24 Hours) call to read the keys,
+    /// plays `0xc` on **every** key (↑ ↓ ← → *Enter* *Esc*), even when it does nothing, if sound is
+    /// on (`+0x20a04`). The two updates play no other sound.
+    fn mail_key_sound(e: Input, p: &mut Vec<Request>) {
+        if matches!(
+            e,
+            Input::Top | Input::Low | Input::Left | Input::Right | Input::Confirm | Input::Return
+        ) {
+            p.push(Request::Sound(MOVE_SOUND));
+        }
+    }
+
     /// Screen 9 (the e-mail list): Enter opens the e-mail (screen 12).
     fn email_list_screen(&mut self, e: Input, p: &mut Vec<Request>) {
+        Self::mail_key_sound(e, p);
         let n = self.campaign.emails.len();
         match e {
             Input::Confirm => {
                 if n == 0 {
                     return;
                 }
-                // The sound of Enter on screen 9 is not known.
-                p.push(Request::Sound(VALUE_SOUND));
                 let i = self.block().selected.min(n - 1);
+                // `UpdateMailScreen`, list: with round > 1, no team (fired) and the selected e-mail
+                // of class != 3, Enter does not open it (it only resets the reveal `DAT_101e029c`,
+                // which the list does not draw): only *Bye Bye!* can be read.
+                if self.campaign.region != REGION_LE_MANS
+                    && self.campaign.round > 1
+                    && self.campaign.player_team == 0
+                    && self.campaign.emails.get(i).is_some_and(|m| m.class != 3)
+                {
+                    return;
+                }
                 self.open_email(i, p);
             }
             // `UpdateMailScreen`, Escape in the list: with a team → 13; without a team and with
-            // round > 0 → 34; otherwise → 42. The 24 Hours have their own path.
+            // round > 0 → 34; otherwise → 42. Coming from 33 (`DAT_101e29a0 == 0x21`): with a team
+            // -> 13, without one -> 28 in the Endurance and 42 in the Sprint. The 24 Hours have
+            // their own path.
             Input::Return if self.campaign.region != REGION_LE_MANS => {
                 let c = &self.campaign;
-                let d = if c.player_team != 0 {
+                let d = if self.email_from_telemetry {
+                    if c.player_team != 0 {
+                        CHAMPIONSHIP_SEASON
+                    } else if c.region != 0 {
+                        SELECT_MODE
+                    } else {
+                        CHAMPIONSHIP
+                    }
+                } else if c.player_team != 0 {
                     CHAMPIONSHIP_SEASON
                 } else if c.round > 0 {
                     0x22
@@ -7734,6 +7855,7 @@ impl Menus {
     /// Screen 12 (the open e-mail): the options depend on the class. The buttons are side by side
     /// (`FUN_1001b200`), so ←/→ move between them.
     fn email_screen(&mut self, e: Input, p: &mut Vec<Request>) {
+        Self::mail_key_sound(e, p);
         let e = match e {
             Input::Left => Input::Top,
             Input::Right => Input::Low,
@@ -8322,7 +8444,8 @@ impl Menus {
         }
         match code {
             6 | 10 => p.extend(self.go_to(EMAIL_LIST)),
-            7 => p.extend(self.go_to(EMAIL)),
+            // `endoffers`: `DAT_101f9930 = 0xc` with `DAT_101ef624 = 0` -> 12 opens on the list.
+            7 => p.extend(self.go_to(EMAIL_LIST)),
             4 | 5 => p.extend(self.go_to(ARCADE)),
             _ => {}
         }
@@ -9725,12 +9848,18 @@ pub fn screen_after_test_race(c78: u32, samples: i32, stage: u8) -> u8 {
 pub const LE_MANS_RESULT_LINES: usize = 24;
 
 impl Menus {
-    /// Screen 30 (*Season Results*, update `FUN_10052bd0`): 1 hidden item (*Back*) and only Enter
-    /// counts. If the player is the champion it goes to 34; otherwise, the promised team or the
-    /// inbox decides the next screen.
+    /// Screen 30 (*Season Results*, update `FUN_10052bd0`): 1 hidden item (*Back*). Enter and
+    /// Escape count: on Esc `FUN_1001aa00` sets the selection to `items - 1` = 0 (the constructor
+    /// `FUN_10053730` has 1 item) and plays sound `0xb`. If the player is the champion it goes to
+    /// 34 (in the Endurance, with a player team `< 0x14`, `DAT_1024e1cc` is also set: the 3rd of
+    /// the [`Championship::extra_offers`]); otherwise, the promised team (13 after the
+    /// *End of Season* notice, [`Menus::open_end_of_season_notice`]; leaving with Esc, the notice
+    /// does not wait) or the inbox decides the next screen.
     fn season_result_screen(&mut self, e: Input, p: &mut Vec<Request>) {
-        if e != Input::Confirm {
-            return;
+        match e {
+            Input::Confirm => {}
+            Input::Return => p.push(Request::Sound(ESCAPE_SOUND)),
+            _ => return,
         }
         let champion = self
             .campaign
@@ -9738,6 +9867,9 @@ impl Menus {
             .first()
             .is_some_and(|(_, s)| s.team_id == self.campaign.player_team);
         if champion {
+            if self.campaign.region == 1 && (self.campaign.player_team as i8) < 0x14 {
+                self.campaign.extra_offers[2] = true;
+            }
             p.extend(self.go_to(SPRINT_TROPHY));
             return;
         }
@@ -9749,26 +9881,67 @@ impl Menus {
             k.player_team = new;
             let exist = self.teams_that_exist.clone();
             self.campaign.draw_grid(&exist, &mut self.game.attract_prng);
-            p.extend(self.go_to(CHAMPIONSHIP_SEASON));
+            // The Esc that left 30 is still down (`DAT_1024e714` only sets with `eee84`), and the
+            // 5 s loop does not even start.
+            if e == Input::Return {
+                p.extend(self.go_to(CHAMPIONSHIP_SEASON));
+            } else {
+                self.open_end_of_season_notice();
+            }
         } else if self
             .campaign
             .emails
             .iter()
             .any(|m| m.class == 0 || m.class == 6)
         {
-            p.extend(self.go_to(EMAIL));
+            // `FUN_10052bd0`: `DAT_101f9930 = 0xc` with `DAT_101ef624 = 0` -> 12 opens on the list.
+            p.extend(self.go_to(EMAIL_LIST));
         } else {
             self.campaign.new_season(region, &mut self.game.attract_prng);
             p.extend(self.go_to(MAIN_MENU));
         }
     }
 
-    /// Screen 31 (*Le Mans Results*, update `FUN_10056af0`): 1 hidden item; Enter goes to 35;
-    /// Escape does nothing.
+    /// Screen 31 (*Le Mans Results*, update `FUN_10056af0`): 1 hidden item; Enter goes to 35.
+    /// Escape too: `FUN_1001aa00` (outside screens 9/12/36) plays sound `0xb`, fires event 1 and
+    /// sets the selection to `items - 1`, which with the single item of the constructor
+    /// `FUN_10057010` (`0x101f63cc = 1`) is the 0 the update accepts, as on 35.
     fn le_man_result_screen(&mut self, e: Input, p: &mut Vec<Request>) {
-        if e == Input::Confirm {
-            p.extend(self.go_to(TROPHY_LE_MANS));
+        match e {
+            Input::Confirm => {}
+            Input::Return => p.push(Request::Sound(ESCAPE_SOUND)),
+            _ => return,
         }
+        p.extend(self.go_to(TROPHY_LE_MANS));
+    }
+
+    /// **Opens the *End of Season* notice** (screen 30 with a promised team, `FUN_10052bd0`, and
+    /// the *Yes* of *Skip to Next Season?*, `FUN_1004e9f0`). The original sets
+    /// `DAT_101f9930 = 0xd`, draws **once** the background `DAT_1024ff40 + 0x3b4` (id 79, `lose`)
+    /// and the text box `FUN_100109c0(0x777777, "End of Season", 0x32, 0x168, 2)`, flips the screen
+    /// and stays in a loop that only reads the keyboard (`FUN_1002abe0`) and flips until
+    /// `timeGetTime` moves **5000 ms** or **Esc** is down (`DAT_101eee84`, key 1 of the table
+    /// `DAT_101eee80`). Only then does screen 13 run. The Esc that cuts the loop does not reach 13:
+    /// the next `FUN_1001b760` already sees it pressed on the previous frame (`DAT_1024e7c4`).
+    pub fn open_end_of_season_notice(&mut self) {
+        self.end_of_season_notice = Some(0.0);
+    }
+
+    /// The *End of Season* clock: `dt` seconds of this frame; at **5 s** it closes and goes to 13.
+    pub fn advance_end_of_season_notice(&mut self, dt: f32) -> Vec<Request> {
+        let Some(t) = self.end_of_season_notice.as_mut() else {
+            return Vec::new();
+        };
+        *t += dt;
+        if *t < 5.0 {
+            return Vec::new();
+        }
+        self.close_end_of_season_notice()
+    }
+
+    fn close_end_of_season_notice(&mut self) -> Vec<Request> {
+        self.end_of_season_notice = None;
+        self.go_to(CHAMPIONSHIP_SEASON)
     }
 
     /// Opens screen 33 with this data.
@@ -9851,6 +10024,8 @@ impl Menus {
         };
         p.extend(self.go_to(destination));
         self.previous = TELEMETRY;
+        // Only 12 reads the `0x21` (the 24 Hours screen 9 does not).
+        self.email_from_telemetry = destination == EMAIL;
     }
 
     /// Advances the animations and the blink of screen 33 by `dt` seconds
@@ -10227,6 +10402,46 @@ mod tests {
         assert_eq!(m.game.weather, 2);
     }
 
+    /// The *Race* of 40 (`FUN_100223f0`): the round condition in `+0x20e58`, the career in
+    /// `+0x20c74` and, in the Sprint, `+0x20e68/6c/78` = 0.5/1/1.
+    #[test]
+    fn race_40_writes_round_condition_and_career() {
+        for (region, kind) in [(0u8, 3u32), (1, 4)] {
+            let mut m = Menus::default();
+            m.campaign.region = region;
+            m.campaign.seasons[region as usize].rounds[0] = Round {
+                track: 5,
+                hour: 43200,
+                weather: 2,
+                e44: 7,
+                e58: 3,
+                ..Round::default()
+            };
+            m.campaign.player_team = 9;
+            m.campaign.standings = [5u8, 9, 2, 7]
+                .iter()
+                .map(|&t| Standing {
+                    team_id: t,
+                    points: 0,
+                })
+                .collect();
+            m.go_to(NEXT_RACE);
+            m.mut_block().selected = 1;
+            let p = m.run_step(Input::Confirm);
+            assert!(p.contains(&Request::OpenRace));
+            let j = &m.game;
+            assert_eq!(j.session_kind, kind);
+            assert_eq!((j.fields.e44, j.fields.e58, j.qualifying_laps), (7, 3, 0));
+            assert_eq!(j.players, u32::from(region));
+            let sprint = OnePlayer {
+                e78: 1,
+                e6c: 1,
+                e68: 0.5,
+            };
+            assert_eq!(j.one_player == sprint, region == 0);
+        }
+    }
+
     #[test]
     fn qualify_40_applies_round_and_opens_session() {
         for (region, kind) in [(0u8, 9u32), (1, 10)] {
@@ -10361,7 +10576,7 @@ mod tests {
         m.go_to(SELECT_MODE);
         m.previous = CHAMPIONSHIP;
         m.execute(Action::ModeLeMans(1), &mut p);
-        assert_eq!((m.screen, m.game.mode_le_mans, m.game.mode_le_mans_1024de40), (EMAIL, 1, 0));
+        assert_eq!((m.screen, m.game.mode_le_mans, m.game.mode_le_mans_1024de40), (EMAIL_LIST, 1, 0));
     }
 
     #[test]
@@ -10720,6 +10935,27 @@ mod tests {
     }
 
     #[test]
+    fn tires_of_24h_signing_follow_the_drawn_condition() {
+        let tires = |rain, lightning, density| {
+            let mut j = Game::default();
+            j.june_ws_weather = JuneWsWeather {
+                rain,
+                fog: 0,
+                lightning,
+                fog_distance: 1.0,
+                rain_density: density,
+            };
+            j.tires_of_24h_signing();
+            j.adjustments.tires
+        };
+        // `FUN_10055ee0`: lightning 3, no rain 1, rain != 0x4b0 3, rain 0x4b0 2.
+        assert_eq!(tires(1, 1, 0x4b0), Tires::Rain);
+        assert_eq!(tires(0, 0, 0x4b0), Tires::Macios);
+        assert_eq!(tires(1, 0, 600), Tires::Rain);
+        assert_eq!(tires(1, 0, 0x4b0), Tires::Intermediate);
+    }
+
+    #[test]
     fn june_ws_condition_and_24_hours_rain() {
         let weights = [50, 20, 0, 0, 5, 0, 0, 20, 0, 5, 0];
         assert_eq!(june_ws_condition(&weights, 0), Some(0));
@@ -10845,7 +11081,7 @@ mod tests {
 
     #[test]
     fn screen_42_new_endurance_goes_to_28_and_new_sprint_to_12() {
-        for (i, destination) in [(0, SELECT_MODE), (1, EMAIL), (2, MAIN_MENU)] {
+        for (i, destination) in [(0, SELECT_MODE), (1, EMAIL_LIST), (2, MAIN_MENU)] {
             let mut m = Menus::default();
             m.go_to(CHAMPIONSHIP);
             m.mut_block().selected = i;
@@ -11223,14 +11459,31 @@ mod tests {
             "plays crowdcheer"
         );
         assert_eq!(screen_background(SEASON_RESULTS), Some("no4.f24"));
-        m.run_step(Input::Return);
-        assert_eq!(m.screen, SEASON_RESULTS, "Escape does nothing");
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, SPRINT_TROPHY);
         assert_eq!(
             m.campaign.player_team, 47,
             "the champion keeps the team"
         );
+        assert!(!m.campaign.extra_offers[2], "no offer in the Sprint");
+
+        let mut m = Menus::default();
+        m.campaign.player_team = 47;
+        test_standings(&mut m, &[(42, 3), (47, 90), (34, 4)]);
+        m.go_to(SEASON_RESULTS);
+        let p = m.run_step(Input::Return);
+        assert!(p.contains(&Request::Sound(ESCAPE_SOUND)));
+        assert_eq!(m.screen, SPRINT_TROPHY, "Escape leaves like Enter");
+        assert!(!m.campaign.extra_offers[2], "team 47 is not < 0x14");
+
+        let mut m = Menus::default();
+        m.campaign.region = 1;
+        m.campaign.player_team = 12;
+        test_standings(&mut m, &[(42, 3), (12, 90), (34, 4)]);
+        m.go_to(SEASON_RESULTS);
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, SPRINT_TROPHY);
+        assert!(m.campaign.extra_offers[2], "Endurance with team < 0x14");
     }
 
     #[test]
@@ -11255,7 +11508,7 @@ mod tests {
         }];
         m.go_to(SEASON_RESULTS);
         m.run_step(Input::Confirm);
-        assert_eq!(m.screen, EMAIL, "with an offer it goes to the e-mail");
+        assert_eq!(m.screen, EMAIL_LIST, "with an offer it goes to the e-mail list");
         assert_eq!(m.campaign.player_team, 0);
     }
 
@@ -11267,8 +11520,22 @@ mod tests {
         m.campaign.promised_team = Some(55);
         test_standings(&mut m, &[(42, 3), (47, 90)]);
         m.go_to(SEASON_RESULTS);
+        let mut esc = m.clone();
         m.run_step(Input::Confirm);
+        // The *End of Season*: 5 s still on 30, the keys (except Esc) do not count.
+        assert_eq!(m.end_of_season_notice, Some(0.0));
+        assert_eq!(m.screen, SEASON_RESULTS);
+        assert_eq!(m.end_of_season_notice_scene().map(|c| c.background), Some("lose.f24"));
+        m.run_step(Input::Confirm);
+        assert!(m.advance_end_of_season_notice(4.9).is_empty());
+        assert_eq!(m.screen, SEASON_RESULTS);
+        m.advance_end_of_season_notice(0.1);
+        assert_eq!(m.end_of_season_notice, None);
         assert_eq!(m.screen, CHAMPIONSHIP_SEASON);
+        // Leaving with Esc, Esc is down and the notice does not wait.
+        esc.run_step(Input::Return);
+        assert_eq!(esc.end_of_season_notice, None);
+        assert_eq!(esc.screen, CHAMPIONSHIP_SEASON);
         assert_eq!(m.campaign.player_team, 55);
         assert_eq!(m.campaign.promised_team, None, "the flag goes back to 0");
         assert_eq!(
@@ -11302,10 +11569,15 @@ mod tests {
         assert!(p.contains(&Request::Sound(RESULT_SOUND)));
         assert_eq!(m.n24h_result.len(), LE_MANS_RESULT_LINES);
         assert_eq!(m.n24h_result[0], 1);
-        m.run_step(Input::Return);
-        assert_eq!(m.screen, LE_MANS_RESULTS, "Escape does nothing");
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, TROPHY_LE_MANS);
+
+        let mut m = Menus::default();
+        m.game.session_kind = 5;
+        m.after_championship_race(&ids);
+        let p = m.run_step(Input::Return);
+        assert!(p.contains(&Request::Sound(ESCAPE_SOUND)));
+        assert_eq!(m.screen, TROPHY_LE_MANS, "Escape leaves like Enter");
     }
 
     fn go_and_confirms(m: &mut Menus, target: usize) -> Vec<Request> {
@@ -11433,7 +11705,7 @@ mod tests {
         assert_eq!((m.screen, m.campaign.region), (SELECT_MODE, 1));
         assert!(m.campaign.emails.is_empty());
         m.execute(Action::ModeLeMans(1), &mut Vec::new());
-        assert_eq!(m.screen, EMAIL);
+        assert_eq!(m.screen, EMAIL_LIST, "the original's 12 opens on the list");
         assert_eq!((m.campaign.careers[1].mode_eb30, m.game.mode_le_mans), (1, 1));
         assert_eq!(m.campaign.emails.len(), 2);
         assert_eq!(m.game.mode_le_mans_1024de40, 0);
@@ -11980,6 +12252,111 @@ mod tests {
         assert_ne!(m.telemetry_state.lit_marker, before);
     }
 
+    /// `UpdateMailScreen`, list, Esc coming from 33 (`DAT_101e29a0 == 0x21`): without a team it
+    /// goes to 28 in the Endurance and to 42 in the Sprint (not to 34), with a team to 13. The mark
+    /// survives 12 -> 14 -> 12 and is cleared when leaving 12.
+    #[test]
+    fn list_esc_coming_from_telemetry() {
+        for (region, round, team, destination) in [
+            (1u8, 3u8, 0u8, SELECT_MODE),
+            (0, 3, 0, CHAMPIONSHIP),
+            (1, 3, 0x12, CHAMPIONSHIP_SEASON),
+        ] {
+            let mut m = no_33(40);
+            m.campaign.region = region;
+            m.campaign.round = round;
+            m.campaign.player_team = team;
+            m.campaign.emails = vec![Email { class: 0, team: 0x31, ..Email::default() }];
+            m.game.player_car = 0x31;
+            m.run_step(Input::Confirm);
+            assert_eq!(m.screen, EMAIL);
+            assert!(m.email_from_telemetry);
+            m.go_to(VIEW_CAR);
+            m.go_to(EMAIL);
+            m.run_step(Input::Return);
+            assert_eq!(m.screen, EMAIL_LIST);
+            m.run_step(Input::Return);
+            assert_eq!(m.screen, destination, "region {region} team {team}");
+            assert!(!m.email_from_telemetry);
+        }
+        // Without going through 33, the same case goes to 34.
+        let mut m = menus();
+        m.campaign.region = 1;
+        m.campaign.round = 3;
+        m.campaign.emails = vec![Email { class: 0, team: 0x31, ..Email::default() }];
+        m.go_to(EMAIL_LIST);
+        m.run_step(Input::Return);
+        assert_eq!(m.screen, 0x22);
+    }
+
+    /// `UpdateMailScreen`, list: when fired (round > 1, no team) only *Bye Bye!* (class 3) opens;
+    /// with round 1 or with a team everything opens.
+    #[test]
+    fn fired_only_bye_bye_opens() {
+        let inbox = vec![
+            Email { class: 0, team: 0x31, ..Email::default() },
+            Email { class: 3, team: 0x22, ..Email::default() },
+        ];
+        let mut m = menus();
+        m.campaign.round = 2;
+        m.campaign.emails = inbox.clone();
+        m.go_to(EMAIL_LIST);
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, EMAIL_LIST, "the offer does not open");
+        assert!(!m.campaign.emails[0].read);
+        m.run_step(Input::Low);
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, EMAIL, "Bye Bye opens");
+        for (round, team) in [(1u8, 0u8), (5, 0x22)] {
+            let mut m = menus();
+            m.campaign.round = round;
+            m.campaign.player_team = team;
+            m.campaign.emails = inbox.clone();
+            m.go_to(EMAIL_LIST);
+            m.run_step(Input::Confirm);
+            assert_eq!(m.screen, EMAIL, "round {round} team {team}");
+        }
+    }
+
+    /// `FUN_1001b200`: in both mailboxes (Championship and 24 Hours, list and open e-mail) every key
+    /// plays `0xc` once, even one that does nothing, and no other sound.
+    #[test]
+    fn mail_plays_0xc_on_every_key() {
+        let sounds = |p: &[Request]| {
+            p.iter()
+                .filter_map(|x| match x {
+                    Request::Sound(s) => Some(*s),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // When the screen changes the screen change sound joins (`FUN_10028050`, from the step).
+        let change = [MOVE_SOUND, SOUND_CHANGE_FROM_SCREEN];
+        for region in [0, REGION_LE_MANS] {
+            let mut m = menus();
+            m.campaign.region = region;
+            m.campaign.player_team = 0x22;
+            m.campaign.emails = vec![
+                Email { class: 0, team: 0x31, ..Email::default() },
+                Email { class: 1, team: 0x22, ..Email::default() },
+            ];
+            m.go_to(EMAIL_LIST);
+            // On the list: ↑ at the top, ← and → do nothing; ↓ moves; Enter opens.
+            for key in [Input::Top, Input::Left, Input::Right, Input::Low] {
+                assert_eq!(sounds(&m.run_step(key)), [MOVE_SOUND], "region {region} {key:?}");
+            }
+            assert_eq!(sounds(&m.run_step(Input::Confirm)), change);
+            assert_eq!(m.screen, EMAIL);
+            // On the open e-mail: ↑/↓ do nothing, → changes button, ← goes back; Esc to the list.
+            for key in [Input::Top, Input::Low, Input::Right, Input::Left] {
+                assert_eq!(sounds(&m.run_step(key)), [MOVE_SOUND], "region {region} {key:?}");
+            }
+            assert_eq!(sounds(&m.run_step(Input::Return)), change);
+            assert_eq!(m.screen, EMAIL_LIST);
+            assert_eq!(sounds(&m.run_step(Input::Return)), change, "the list Esc");
+        }
+    }
+
     #[test]
     fn enter_and_esc_33_return_to_car_team_email() {
         let mut m = no_33(40);
@@ -12329,7 +12706,7 @@ mod tests {
         m.mut_block().selected = 1;
         let mut p = Vec::new();
         m.execute(Action::NewSeason(0), &mut p);
-        assert_eq!(m.screen, EMAIL);
+        assert_eq!(m.screen, EMAIL_LIST, "New Sprint opens the list, not the 1st e-mail");
         for r in 0..2 {
             let eq: Vec<u8> = m.campaign.careers[r]
                 .emails
@@ -13215,6 +13592,11 @@ mod tests {
         let mut m = open();
         m.run_step(Input::Left);
         m.run_step(Input::Confirm);
+        // The *End of Season* before 13; Esc cuts it (the sound is the screen change one).
+        assert_eq!(m.screen, EMAIL);
+        assert!(m.end_of_season_notice.is_some());
+        m.run_step(Input::Return);
+        assert_eq!(m.end_of_season_notice, None);
         assert_eq!(m.screen, CHAMPIONSHIP_SEASON);
         assert!(m.box_.is_none());
         assert_eq!(m.campaign.player_team, 0x41);
@@ -13497,6 +13879,62 @@ mod tests {
             assert_eq!(r.careers[k].round_points, c.careers[k].round_points);
             assert_eq!(r.careers[k].best_place_in_class, c.careers[k].best_place_in_class);
         }
+    }
+
+    /// **Everything the Championship saves comes back equal** after saving and loading: every field
+    /// [`Championship::from_sav`] reads comes out of [`Championship::to_sav`] (the 3 careers, the
+    /// tail and the extra offer flags).
+    #[test]
+    fn whole_championship_goes_to_sav_and_back_equal() {
+        use lm24_data::sav::*;
+        let mut c = Championship {
+            name: "DUKE".into(),
+            region: 1,
+            stage: 2,
+            ..Championship::default()
+        };
+        for (r, k) in c.careers.iter_mut().enumerate() {
+            let r8 = r as u8;
+            k.round = 3 + r8;
+            k.player_team = 0x22 + r8;
+            k.view_team = 0x31 + r8;
+            k.emails = (0..9u8)
+                .map(|i| Email {
+                    class: [0, 1, 6, 8][usize::from(i) % 4],
+                    team: 0x10 + i,
+                    read: i % 2 == 0,
+                    subject: format!("Subject {r} {i}"),
+                    body: vec![format!("line {i}"), "another".into()],
+                    model: None,
+                })
+                .collect();
+            k.selected = 7;
+            k.first_visible = 3;
+            k.standings = (0..16u8)
+                .map(|i| Standing { team_id: 0x20 + i, points: u32::from(i) * 3 })
+                .collect();
+            k.round_points[2][4] = 10;
+            k.note_sum = 450 + r as i32;
+            k.best_place_in_class = [1, 2, 3];
+            k.promised_team = Some(0x2d);
+            k.mode_eb30 = 1;
+        }
+        c.seasons[0].rounds[1].weather = 2;
+        c.seasons[1].rounds[8].day_time = 3;
+        c.done_stages[5] = true;
+        c.open_stages = [true; STAGES];
+        c.unlocked_cars[4][2] = 0x51;
+        c.cup_race[6] = 2;
+        c.done_races[6][1] = 1;
+        c.cup_victory[6][1] = true;
+        c.extra_offers = [true, false, true];
+        let b = c.to_sav(None, "x", "h", |_| Vec::new());
+        let read = Championship::from_sav(&SavFile::from_bytes(b).unwrap());
+        assert_eq!(read.extra_offers, c.extra_offers, "the flags DAT_1024e1c4/c8/cc");
+        for k in 0..3 {
+            assert_eq!(read.careers[k], c.careers[k], "career {k}");
+        }
+        assert_eq!(read, c);
     }
 
     #[test]
@@ -14884,7 +15322,7 @@ mod tests {
         for (code, screen) in [
             ("lemansoffers", EMAIL_LIST),
             ("Deboralm", EMAIL_LIST),
-            ("endoffers", EMAIL),
+            ("endoffers", EMAIL_LIST),
             ("allthecarsnow", ARCADE),
             ("alltracksplease", ARCADE),
             ("prevoff", DRIVER_HISTORY),
@@ -15000,7 +15438,7 @@ mod tests {
         assert!(k.emails.iter().all(|e| matches!(e.model, Some(7..=20))));
         assert!(k.emails.iter().all(|e| e.subject.ends_with(" Offer")));
         assert_eq!(k.selected, 0);
-        assert_eq!(m.screen, EMAIL);
+        assert_eq!(m.screen, EMAIL_LIST);
     }
 
     #[test]
@@ -15067,7 +15505,7 @@ mod tests {
             (4, ARCADE),
             (5, ARCADE),
             (6, EMAIL_LIST),
-            (7, EMAIL),
+            (7, EMAIL_LIST),
             (8, DRIVER_HISTORY),
             (9, DRIVER_HISTORY),
             (10, EMAIL_LIST),

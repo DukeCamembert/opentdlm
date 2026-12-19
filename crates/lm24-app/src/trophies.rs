@@ -123,20 +123,22 @@ pub fn primitives(
         texts.push((c.text.clone(), 2, c.x + 5, c.y + 4, false));
     }
     put_board(&mut prims);
-    prims.push(Prim::Strip {
-        x: 0,
-        y: 460,
-        l: 640,
-        a: 20,
-        force: STRIP_FORCE,
-    });
-    texts.push((
-        scene.footer.clone(),
-        lmf_text::BIG_FONT,
-        FOOTER_CORNER[0],
-        FOOTER_CORNER[1],
-        true,
-    ));
+    if let Some(footer) = &scene.footer {
+        prims.push(Prim::Strip {
+            x: 0,
+            y: 460,
+            l: 640,
+            a: 20,
+            force: STRIP_FORCE,
+        });
+        texts.push((
+            footer.clone(),
+            lmf_text::BIG_FONT,
+            FOOTER_CORNER[0],
+            FOOTER_CORNER[1],
+            true,
+        ));
+    }
     (prims, texts)
 }
 
@@ -357,11 +359,25 @@ pub fn draw_trophies(
         }
         return;
     }
-    let scene = if is_trophy(menus.screen) {
+    // The *End of Season* notice covers the screen that opened it (30 or 12). The engine gives the
+    // texts in English; the translation happens here.
+    let scene = if let Some(c) = menus.end_of_season_notice_scene() {
+        Some(c)
+    } else if is_trophy(menus.screen) {
         menus.trophy_scene()
     } else {
         None
     };
+    let scene = scene.map(|mut c| {
+        let language = menus.options.language;
+        translate_scene(
+            &mut c,
+            language,
+            &|t| crate::translations::translate(t, language),
+            &|t| crate::translations::translate_composite(t, language),
+        );
+        c
+    });
     let Some(scene) = scene else {
         if state.inside {
             println!("trophy: left the screen");
@@ -524,6 +540,26 @@ pub fn draw_trophies(
     }
 }
 
+/// Translates the texts of a trophy scene (the engine gives them in English) with the
+/// `frontend.dll` tables: the boxes through `translate`, the trophy line part by part (with the
+/// Spanish `¡`) and the footer *Enter - Next* through `composite` (each side of the ` - `).
+fn translate_scene(
+    c: &mut TrophyScene,
+    language: u8,
+    translate: &dyn Fn(&str) -> String,
+    composite: &dyn Fn(&str) -> String,
+) {
+    for b in &mut c.boxes {
+        b.text = match b.line {
+            Some(l) => l.join(language, translate),
+            None => translate(&b.text),
+        };
+    }
+    if let Some(f) = &mut c.footer {
+        *f = composite(f);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,6 +567,85 @@ mod tests {
 
     fn width(s: &str, _f: u8) -> i32 {
         s.chars().count() as i32 * 10
+    }
+
+    #[test]
+    fn end_of_season_is_only_the_box_at_50_360_without_strip() {
+        let mut m = Menus::default();
+        assert!(m.end_of_season_notice_scene().is_none());
+        m.open_end_of_season_notice();
+        let scene = m.end_of_season_notice_scene().unwrap();
+        let (prims, texts) = primitives(&scene, &width, 23);
+        // The box: black 13x10+10 by 23+8 and the frame; nothing else (no strip or footer).
+        assert_eq!(
+            prims[0],
+            Prim::Full {
+                x: 50,
+                y: 360,
+                l: 140,
+                a: 31,
+                color: 0
+            }
+        );
+        assert_eq!(prims.len(), 5);
+        assert!(!prims.iter().any(|p| matches!(p, Prim::Strip { .. })));
+        assert_eq!(texts, vec![("End of Season".to_string(), 2, 55, 364, false)]);
+    }
+
+    /// With the tables of the installed `frontend.dll`, the 3 trophy scenes translate into the 5
+    /// languages: no box nor the footer stays in English, the trophy line starts with `¡` in
+    /// Spanish and English stays the same.
+    #[test]
+    fn trophy_scenes_translate_through_frontend_dll() {
+        let path = r"C:\Infogrames Games\Le Mans 24 Hours\Bin\frontend.dll";
+        let Ok(b) = std::fs::read(path) else {
+            return;
+        };
+        let mut t = crate::translations::Translations::from_dll(&b).expect("frontend.dll is a PE");
+        t.join_improvements();
+        let mut scenes = Vec::new();
+        let mut m = Menus::default();
+        for stage in [0, 8, 17] {
+            m.campaign.stage = stage;
+            m.go_to(CHALLENGE_TROPHY);
+            scenes.push(m.trophy_scene().unwrap());
+        }
+        m.campaign.careers[1].player_team = 0x40;
+        m.campaign.region = 1;
+        m.go_to(lm24_engine::frontend::SPRINT_TROPHY);
+        scenes.push(m.trophy_scene().unwrap());
+        m.campaign.careers[1].player_team = 0;
+        scenes.push(m.trophy_scene().unwrap());
+        m.game.player_car = 5;
+        m.go_to(TROPHY_LE_MANS);
+        for class in [0, 1, 2, 3] {
+            m.campaign.careers[2].round = class;
+            scenes.push(m.trophy_scene().unwrap());
+        }
+        for scene in scenes {
+            for language in 0..6u8 {
+                let mut c = scene.clone();
+                translate_scene(&mut c, language, &|s| t.translate(s, language), &|s| {
+                    t.translate_composite(s, language)
+                });
+                for (translated, english) in c.boxes.iter().zip(&scene.boxes) {
+                    if language == 0 {
+                        assert_eq!(translated.text, english.text);
+                        continue;
+                    }
+                    // «Game Over» is the same in German in the original.
+                    if !(language == 2 && english.text == "Game Over") {
+                        assert_ne!(translated.text, english.text, "language {language}");
+                    }
+                    if english.line.is_some() {
+                        assert_eq!(translated.text.starts_with('¡'), language == 3);
+                    }
+                }
+                if language > 0 {
+                    assert_ne!(c.footer, scene.footer, "language {language}");
+                }
+            }
+        }
     }
 
     #[test]

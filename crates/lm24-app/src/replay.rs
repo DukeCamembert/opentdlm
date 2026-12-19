@@ -7,6 +7,10 @@
 //!   to 54000.
 //! - Playing: `FUN_0042baa0` (state 3) restores the snapshot and `FUN_0042db20` returns the
 //!   stored inputs.
+//! - In the other types the variant can also arm the recording (type 5, `FUN_00426d20`
+//!   `0x426f56`: `4bdb2a = 1`, `4bdb1c = 0`), but only branch 1/2 of `FUN_0041d1e0` (`0x41d503`)
+//!   and the replay ends (`0x47a53a`, `0x47a594`, `0x47b441`) start playing it (`4bdb1c = 3`); the
+//!   `.rac` that would store it is switched off (`0x42bd0b`). With no player, it is not ported.
 
 use lm24_engine::input::Device;
 

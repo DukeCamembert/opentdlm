@@ -2110,9 +2110,15 @@ pub fn show_clock(screen: u8) -> bool {
     )
 }
 
+/// The drawing of [`crate::trophies`] covers the screen: the trophies 29/34/35 and the *End of
+/// Season* notice.
+fn covers_the_menus(menus: &Menus) -> bool {
+    lm24_engine::trophies::is_trophy(menus.screen) || menus.end_of_season_notice.is_some()
+}
+
 fn contents(app: &Application, rol: &ListScroll) -> [(String, Vec<Line>, u8); 10] {
     // Screen 36 has no title, clock or footer ([`only_background`]).
-    let border = !only_background(&app.menus) && !lm24_engine::trophies::is_trophy(app.menus.screen);
+    let border = !only_background(&app.menus) && !covers_the_menus(&app.menus);
     // Screen 21 has the footer, but no title or clock ([`in_progress`]).
     let no_email = crate::email::in_input_box(&app.menus);
     let head = border && !in_progress(&app.menus) && !no_email;
@@ -3668,7 +3674,23 @@ pub fn frontend_step(
         left |= e;
         right |= d;
     }
-    let requests = frontend.0.step_with_keys(input, left, right);
+    let notice_before = frontend.0.menus.end_of_season_notice;
+    let mut requests = frontend.0.step_with_keys(input, left, right);
+    // The *End of Season* notice (5 s, `timeGetTime`): at the end it goes to 13 (before `after`,
+    // for the background).
+    requests.extend(
+        frontend
+            .0
+            .menus
+            .advance_end_of_season_notice(time.delta_secs()),
+    );
+    let notice_now = frontend.0.menus.end_of_season_notice;
+    if notice_before.is_some() != notice_now.is_some() {
+        match notice_before {
+            None => println!("frontend: End of Season notice opened"),
+            Some(t) => println!("frontend: End of Season notice closed at {t:.2} s"),
+        }
+    }
     let after = ScreenState::from(&frontend.0.menus);
     let changed = before != after;
     // The *CD Drive* line (improvement): the drives with a music CD, queried when entering the
@@ -5157,7 +5179,7 @@ pub fn draw_name_screen(
                 !no_36
                     && !in_progress(menus)
                     && menus.screen != frontend::TELEMETRY
-                    && !lm24_engine::trophies::is_trophy(menus.screen),
+                    && !covers_the_menus(menus),
                 None,
                 None,
             ),
@@ -5165,7 +5187,7 @@ pub fn draw_name_screen(
                 !no_36
                     && !in_progress(menus)
                     && !crate::email::in_input_box(menus)
-                    && !lm24_engine::trophies::is_trophy(menus.screen),
+                    && !covers_the_menus(menus),
                 None,
                 None,
             ),
@@ -8420,7 +8442,9 @@ mod tests {
         std::fs::write(folder.join("track02.rec"), vec![0u8; 768]).unwrap();
         std::fs::write(folder.join("track07.rec"), vec![1u8; 768]).unwrap();
         std::fs::write(folder.join("track03.rec"), vec![0u8; 10]).unwrap();
-        let r = read_records(&root);
+        // Only the test folder: `read_records` also reads the profile folder, where a real record
+        // of the player (e.g. `track08.rec`) would enter the test.
+        let r = read_records_of(&[folder.clone()]);
         std::fs::remove_dir_all(&root).ok();
         let mut keys: Vec<u8> = r.keys().copied().collect();
         keys.sort_unstable();

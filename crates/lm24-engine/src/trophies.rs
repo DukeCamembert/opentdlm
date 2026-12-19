@@ -7,7 +7,7 @@
 //! frame and the footer.
 
 use crate::frontend::{
-    Input, Menus, Request, CHAMPIONSHIP_SEASON, EMAIL, EMAIL_LIST, MAIN_MENU, REGION_LE_MANS,
+    Input, Menus, Request, CHAMPIONSHIP_SEASON, EMAIL_LIST, MAIN_MENU, REGION_LE_MANS,
     ESCAPE_SOUND, TIME_ATTACK_CHALLENGE, CHALLENGE_TROPHY, TROPHY_LE_MANS, SPRINT_TROPHY,
 };
 
@@ -30,226 +30,87 @@ pub const GOOD_LUCK_CORNER: [i32; 2] = [55, 365];
 pub const FOOTER_CORNER: [i32; 2] = [610, 462];
 /// Strength of the footer band (`0xa0`).
 pub const STRIP_FORCE: u8 = 0xa0;
-/// The `¡` Spanish puts before the line (`0x10095988`).
-const SPANISH_LANGUAGE: usize = 3;
+/// The Spanish language (`DAT_1024f0c0 == 3`): the trophy line starts with `¡` (`0x10095988` =
+/// `¡%s`).
+pub const SPANISH_LANGUAGE: u8 = 3;
 
-type T6 = [&'static str; 6];
-
-const CONGRATULATIONS: T6 = [
-    "Congratulations!",
-    "Félicitations !",
-    "Glückwunsch!",
-    "¡Enhorabuena!",
-    "Congratulazioni!",
-    "Parabéns!",
-];
-const GAME_OVER: T6 = [
-    "Game Over",
-    "Fin de Partie",
-    "Game Over",
-    "Fin de partida",
-    "Fine Partita",
-    "Jogo Terminado",
-];
-const BETTER_LUCK: T6 = [
-    "Better Luck Next Time!",
-    "Vous Aurez Plus de Chance la Prochaine Fois !",
-    "Beim nächsten Mal klappt's bestimmt!",
-    "¡Suerte para la próxima!",
-    "Andrà Meglio la Prossima Volta!",
-    "Boa Sorte Para a Próxima Vez!",
-];
-const CHAMPION: T6 = [
-    "Champion", "Champion", "Champion", "Campeón", "Campione", "Campeão",
-];
-const LE_MANS_24: T6 = [
-    "Le Mans 24 Hours",
-    "Les 24 Heures du Mans",
-    "Die 24 Stunden von Le Mans",
-    "Las 24 horas de Le Mans",
-    "La 24 ore di Le Mans",
-    "As 24 Horas de Le Mans",
-];
-const GT1_WINNER: T6 = [
-    "GT1 Winner!",
-    "Vainqueur GT1 !",
-    "Sieger in der GT1-Klasse!",
-    "Vencedor de la clase GT1",
-    "Vincitore della GT1!",
-    "Vencedor do GT1!",
-];
-const GT2_WINNER: T6 = [
-    "GT2 Winner!",
-    "Vainqueur GT2 !",
-    "Sieger in der GT2-Klasse!",
-    "Vencedor de la clase GT2",
-    "Vincitore della GT2!",
-    "Vencedor do GT2!",
-];
-const PROTOTYPE_WINNER: T6 = [
-    "Prototype Winner!",
-    "Vainqueur Prototype !",
-    "Sieger in der Prototyp-Klasse!",
-    "Vencedor de prototipos",
-    "Vincitore della Prototype!",
-    "Vencedor do Prototipos!",
-];
-const CHALLENGE_WINNER: T6 = [
-    "Challenge Winner!",
-    "Vainqueur du Challenge !",
-    "Sieger im Challenge!",
-    "Vencedor del reto!",
-    "Vincitore della Sfida!",
-    "Vencedor do Challenge!",
-];
-const TIME_ATTACK_WINNER: T6 = [
-    "Time Attack Winner!",
-    "Vainqueur du Contre la Montre !",
-    "Sieger im Zeitfahren!",
-    "Vencedor de la prueba contrarreloj!",
-    "Vincitore della Corsa a Tempo!",
-    "Vencedor do Contra-Relógio!",
-];
-const ENTER: T6 = [
-    "Enter",
-    "Entrée",
-    "Eingabetaste",
-    "Aceptar",
-    "Invio",
-    "Entrar",
-];
-const NEXT: T6 = ["Next", "Suite", "Vor", "Siguiente", "Avanti", "Seguinte"];
+// The texts are **English only**: the other 5 languages are the `frontend.dll` tables, which the app
+// reads at startup and uses to translate each part, as in the rest of the menus.
+const CONGRATULATIONS: &str = "Congratulations!";
+const GAME_OVER: &str = "Game Over";
+const BETTER_LUCK: &str = "Better Luck Next Time!";
+const CHAMPION: &str = "Champion";
+const LE_MANS_24: &str = "Le Mans 24 Hours";
+const GT1_WINNER: &str = "GT1 Winner!";
+const GT2_WINNER: &str = "GT2 Winner!";
+const PROTOTYPE_WINNER: &str = "Prototype Winner!";
+const CHALLENGE_WINNER: &str = "Challenge Winner!";
+const TIME_ATTACK_WINNER: &str = "Time Attack Winner!";
+/// The footer *Enter - Next* (the app translates each side of the ` - `).
+const FOOTER: &str = "Enter - Next";
 
 // The cup classes (screen 29), `0x10085c6c…0x10085d2c`.
-const GT2_AMATEUR: T6 = [
-    "GT2 Amateur",
-    "Amateur GT2",
-    "GT2 Amateur",
-    "GT2 Amateur",
-    "GT2 Dilettanti",
-    "Amador GT2",
-];
-const PROTOTYPE_AMATEUR: T6 = [
-    "Prototype Amateur",
-    "Amateur Prototype",
-    "Prototyp Amateur",
-    "Prototipo Amateur",
-    "Prototipi - Dilettanti",
-    "Protótipos Amador",
-];
-const GT1_AMATEUR: T6 = [
-    "GT1 Amateur",
-    "Amateur GT1",
-    "GT1 Amateur",
-    "GT1 Amateur",
-    "GT1 Dilettanti",
-    "Amador GT1",
-];
-const GT2_PRO: T6 = [
-    "GT2 Pro",
-    "Pro GT2",
-    "GT2 Profi",
-    "GT2 Profesional",
-    "GT2 Pro",
-    "Pro GT2",
-];
-const PROTOTYPE_PRO: T6 = [
-    "Prototype Pro",
-    "Pro Prototype",
-    "Prototyp Profi",
-    "Prototipo Profesional",
-    "Prototipi - Pro",
-    "Pro Protótipo",
-];
-const GT1_PRO: T6 = [
-    "GT1 Pro",
-    "Pro GT1",
-    "GT1 Profi",
-    "GT1 Profesional",
-    "GT1 Pro",
-    "Pro GT1",
-];
-const REVERSE_GT2: T6 = [
-    "Reverse GT2",
-    "Mode Inversé GT2",
-    "Reverse GT2",
-    "GT2 Sentido contrario",
-    "GT2 - Pista Inversa",
-    "Modo Marcha-atrás GT2",
-];
-const REVERSE_GT1: T6 = [
-    "Reverse GT1",
-    "Mode Inversé GT1",
-    "Reverse GT1",
-    "GT1 Sentido contrario",
-    "GT1 - Pista Inversa",
-    "Modo Marcha-atrás GT1",
-];
-const REVERSE_PROTOTYPE: T6 = [
-    "Reverse Prototype",
-    "Mode Inversé Prototype",
-    "Reverse Prototyp",
-    "Prototipo Sentido contrario",
-    "Prototipi - Pista Inversa",
-    "Modo Marcha-atrás Protótipo",
-];
+const GT2_AMATEUR: &str = "GT2 Amateur";
+const PROTOTYPE_AMATEUR: &str = "Prototype Amateur";
+const GT1_AMATEUR: &str = "GT1 Amateur";
+const GT2_PRO: &str = "GT2 Pro";
+const PROTOTYPE_PRO: &str = "Prototype Pro";
+const GT1_PRO: &str = "GT1 Pro";
+const REVERSE_GT2: &str = "Reverse GT2";
+const REVERSE_GT1: &str = "Reverse GT1";
+const REVERSE_PROTOTYPE: &str = "Reverse Prototype";
 
 // The seasons (screen 34), `0x100861c4…0x1008623c`.
-const GT1_SPRINT: T6 = [
-    "GT1 Sprint Season",
-    "Saison Sprint GT1",
-    "GT1 Sprint-Saison",
-    "Temporada de Sprint GT1",
-    "Stagione GT1 Sprint",
-    "Temporada Sprint GT1",
-];
-const GT2_SPRINT: T6 = [
-    "GT2 Sprint Season",
-    "Saison Sprint GT2",
-    "GT2 Sprint-Saison",
-    "Temporada de Sprint GT2",
-    "Stagione GT2 Sprint",
-    "Temporada Sprint GT2",
-];
-const PROTOTYPE_SPRINT: T6 = [
-    "Prototype Sprint Season",
-    "Saison Sprint Prototype",
-    "Prototyp Sprint-Saison",
-    "Temporada de Sprint Prototipo",
-    "Stagione Prototipi Sprint",
-    "Temporada Sprint Protótipos",
-];
-const GT1_ENDURANCE: T6 = [
-    "GT1 Endurance Season",
-    "Saison Endurance GT1",
-    "GT1 Ausdauer-Saison",
-    "Temporada de resistencia GT1",
-    "Stagione GT1 Resistenza",
-    "Temporada de Resistência GT1",
-];
-const GT2_ENDURANCE: T6 = [
-    "GT2 Endurance Season",
-    "Saison Endurance GT2",
-    "GT2 Ausdauer-Saison",
-    "Temporada de resistencia GT2",
-    "Stagione GT2 Resistenza",
-    "Temporada de Resistência GT2",
-];
-const PROTOTYPE_ENDURANCE: T6 = [
-    "Prototype Endurance Season",
-    "Saison Endurance Prototype",
-    "Prototyp Ausdauer-Saison",
-    "Temporada de resistencia Prototipo",
-    "Stagione Prototipi Resistenza",
-    "Temporada de Resistência Protótipos",
-];
+const GT1_SPRINT: &str = "GT1 Sprint Season";
+const GT2_SPRINT: &str = "GT2 Sprint Season";
+const PROTOTYPE_SPRINT: &str = "Prototype Sprint Season";
+const GT1_ENDURANCE: &str = "GT1 Endurance Season";
+const GT2_ENDURANCE: &str = "GT2 Endurance Season";
+const PROTOTYPE_ENDURANCE: &str = "Prototype Endurance Season";
+
+/// A **trophy line** (29/34/35): two parts, each with its own 6-language table in `frontend.dll`,
+/// joined by `%s %s` (`0x100955c4`) or `%s, %s` (`0x101e02e0`); in Spanish it starts with `¡`
+/// ([`SPANISH_LANGUAGE`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrophyLine {
+    /// The two parts, in English.
+    pub parts: [&'static str; 2],
+    /// `" "` or `", "`.
+    pub separator: &'static str,
+}
+
+impl TrophyLine {
+    /// The line in English.
+    pub fn in_english(&self) -> String {
+        self.join(0, str::to_string)
+    }
+
+    /// The line in `language`, with each part passed through `translate` (the app gives it the
+    /// `frontend.dll` tables) and the Spanish `¡`.
+    pub fn join(&self, language: u8, translate: impl Fn(&str) -> String) -> String {
+        let line = format!(
+            "{}{}{}",
+            translate(self.parts[0]),
+            self.separator,
+            translate(self.parts[1])
+        );
+        if language == SPANISH_LANGUAGE {
+            format!("¡{line}")
+        } else {
+            line
+        }
+    }
+}
 
 /// A text box (`FUN_100109c0`): black + [`FRAME_COLOR`] border + the text (font 2) at `(x + 5, y +
 /// 4)`; the box is `width(text) + 10` × `font_height + 8`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextBox {
-    /// The text.
+    /// The text, in English (the app translates it).
     pub text: String,
+    /// If the box is the trophy line, its parts (the app translates each one); `None` = a single
+    /// text.
+    pub line: Option<TrophyLine>,
     /// Corner of the box, x.
     pub x: i32,
     /// Corner of the box, y.
@@ -267,8 +128,9 @@ pub struct TrophyScene {
     pub video_board: bool,
     /// The `.avi` played at [`VIDEO_CORNER`] (`None` = none).
     pub video: Option<String>,
-    /// The footer text (*Enter - Next*).
-    pub footer: String,
+    /// The footer text (*Enter - Next*, in English) with its band; `None` = no footer (the *End of
+    /// Season* notice).
+    pub footer: Option<String>,
 }
 
 /// Which trophy screen it is (so the app hides the menu frame).
@@ -276,10 +138,11 @@ pub fn is_trophy(screen: u8) -> bool {
     matches!(screen, CHALLENGE_TROPHY | SPRINT_TROPHY | TROPHY_LE_MANS)
 }
 
-/// The text of screen 29 for cup `cup` (`DAT_1021f201`, 0..17): `"<class> <winner>"`. Cups 0..5 and
-/// 12..14 are *Challenge*, 6..11 and 15..17 *Time Attack*.
-pub fn line_29(cup: u8, language: usize) -> Option<String> {
-    let i = language.min(5);
+/// The line of screen **29** for cup `cup` (`DAT_1021f201`, 0..17): `"<class> <winner>"`
+/// (`0x100955c4` = `%s %s`). Cups 0..5 and 12..14 are *Challenge*, 6..11 and 15..17 *Time Attack*
+/// (by the **cup**, not by `DAT_1009332c`, which only chooses the video). Outside 0..17 the original
+/// does not write the buffer: here `None`.
+pub fn line_29(cup: u8) -> Option<TrophyLine> {
     let (time_attack, class) = match cup {
         0 => (false, GT2_AMATEUR),
         1 => (false, PROTOTYPE_AMATEUR),
@@ -306,25 +169,16 @@ pub fn line_29(cup: u8, language: usize) -> Option<String> {
     } else {
         CHALLENGE_WINNER
     };
-    Some(with_exclamation_point(
-        i,
-        format!("{} {}", class[i], winner[i]),
-    ))
+    Some(TrophyLine {
+        parts: [class, winner],
+        separator: " ",
+    })
 }
 
-/// In Spanish the line starts with `¡` (`DAT_1024f0c0 == 3`).
-fn with_exclamation_point(language: usize, line: String) -> String {
-    if language == SPANISH_LANGUAGE {
-        format!("¡{line}")
-    } else {
-        line
-    }
-}
-
-/// The text of screen 34: `"<Champion>, <class> <Sprint|Endurance> Season"`. The class comes from
-/// the player's team: `< 0x1e` GT1, `< 0x3c` GT2, the rest Prototype.
-pub fn line_34(region: u8, team: u8, language: usize) -> Option<String> {
-    let i = language.min(5);
+/// The line of screen **34**: `"<Champion>, <class> <Sprint|Endurance> Season"` (`0x101e02e0` =
+/// `%s, %s`). The class comes from the player's team: `< 0x1e` GT1, `< 0x3c` GT2, the rest
+/// Prototype. `region` 0 = Sprint, 1 = Endurance; another region writes no text (`None`).
+pub fn line_34(region: u8, team: u8) -> Option<TrophyLine> {
     let season = match (region, team) {
         (0, 0..=0x1d) => GT1_SPRINT,
         (0, 0x1e..=0x3b) => GT2_SPRINT,
@@ -334,43 +188,48 @@ pub fn line_34(region: u8, team: u8, language: usize) -> Option<String> {
         (1, _) => PROTOTYPE_ENDURANCE,
         _ => return None,
     };
-    Some(with_exclamation_point(
-        i,
-        format!("{}, {}", CHAMPION[i], season[i]),
-    ))
+    Some(TrophyLine {
+        parts: [CHAMPION, season],
+        separator: ", ",
+    })
 }
 
-/// The text of screen 35 and whether there is a winner. `won` = the car in 1st is the player's;
-/// `class` = `DAT_1024dcc0` (1 = GT2, 2 = Prototype, 3 = GT1). Prototype uses `%s %s` (no comma),
-/// the others `%s, %s`.
-pub fn line_35(won: bool, class: u8, language: usize) -> Option<String> {
-    let i = language.min(5);
-    let line = if won {
-        format!("{}, {}", CHAMPION[i], LE_MANS_24[i])
+/// The line of screen **35**. `won` = the car in 1st is the player's; `class` = `DAT_1024dcc0`
+/// (1 = GT2, 2 = Prototype, 3 = GT1). Prototype uses `%s %s` (no comma), the others `%s, %s`.
+/// `None` = *Game Over*.
+pub fn line_35(won: bool, class: u8) -> Option<TrophyLine> {
+    let (parts, separator) = if won {
+        ([CHAMPION, LE_MANS_24], ", ")
     } else {
         match class {
-            1 => format!("{}, {}", LE_MANS_24[i], GT2_WINNER[i]),
-            2 => format!("{} {}", LE_MANS_24[i], PROTOTYPE_WINNER[i]),
-            3 => format!("{}, {}", LE_MANS_24[i], GT1_WINNER[i]),
+            1 => ([LE_MANS_24, GT2_WINNER], ", "),
+            2 => ([LE_MANS_24, PROTOTYPE_WINNER], " "),
+            3 => ([LE_MANS_24, GT1_WINNER], ", "),
             _ => return None,
         }
     };
-    Some(with_exclamation_point(i, line))
+    Some(TrophyLine { parts, separator })
 }
 
 fn box_(text: &str, corner: [i32; 2]) -> TextBox {
     TextBox {
         text: text.to_string(),
+        line: None,
+        x: corner[0],
+        y: corner[1],
+    }
+}
+
+fn line_box(line: TrophyLine, corner: [i32; 2]) -> TextBox {
+    TextBox {
+        text: line.in_english(),
+        line: Some(line),
         x: corner[0],
         y: corner[1],
     }
 }
 
 impl Menus {
-    fn trophy_language(&self) -> usize {
-        (self.options.language as usize).min(5)
-    }
-
     /// Whether the car in 1st place (`+0x20d44`) is the player's (`+0x20e04`): the condition of
     /// screen 35 and of the video `trophy06`.
     pub fn player_won_24h(&self) -> bool {
@@ -426,24 +285,40 @@ impl Menus {
         Some(name.to_string())
     }
 
-    /// The scene of the current trophy screen (`None` if it is not one).
+    /// The **scene of the *End of Season* notice** while it lasts
+    /// ([`Menus::open_end_of_season_notice`]): the `lose` background (id 79,
+    /// `DAT_1024ff40 + 0x3b4`) and one text box (`FUN_100109c0`) at **(50, 360)**, with no frame,
+    /// video or footer. The text is in English: the app translates it (the `frontend.dll` table
+    /// `0x100862fc`).
+    pub fn end_of_season_notice_scene(&self) -> Option<TrophyScene> {
+        self.end_of_season_notice?;
+        Some(TrophyScene {
+            background: "lose.f24",
+            boxes: vec![box_("End of Season", LINE_CORNER)],
+            video_board: false,
+            video: None,
+            footer: None,
+        })
+    }
+
+    /// The **scene** of the current trophy screen (`None` if it is not one). The texts are in
+    /// English: the app translates them (the lines part by part, [`TrophyLine::join`]).
     pub fn trophy_scene(&self) -> Option<TrophyScene> {
-        let i = self.trophy_language();
-        let footer = format!("{} - {}", ENTER[i], NEXT[i]);
+        let footer = Some(FOOTER.to_string());
         let defeat = |background: &'static str| TrophyScene {
             background,
             boxes: vec![
-                box_(GAME_OVER[i], GAME_OVER_CORNER),
-                box_(BETTER_LUCK[i], GOOD_LUCK_CORNER),
+                box_(GAME_OVER, GAME_OVER_CORNER),
+                box_(BETTER_LUCK, GOOD_LUCK_CORNER),
             ],
             video_board: false,
             video: None,
             footer: footer.clone(),
         };
-        let victory = |background: &'static str, line: Option<String>| {
-            let mut boxes = vec![box_(CONGRATULATIONS[i], CONGRATS_CORNER)];
+        let victory = |background: &'static str, line: Option<TrophyLine>| {
+            let mut boxes = vec![box_(CONGRATULATIONS, CONGRATS_CORNER)];
             if let Some(l) = line {
-                boxes.push(box_(&l, LINE_CORNER));
+                boxes.push(line_box(l, LINE_CORNER));
             }
             TrophyScene {
                 background,
@@ -454,7 +329,7 @@ impl Menus {
             }
         };
         match self.screen {
-            CHALLENGE_TROPHY => Some(victory("winarc.f24", line_29(self.campaign.stage, i))),
+            CHALLENGE_TROPHY => Some(victory("winarc.f24", line_29(self.campaign.stage))),
             SPRINT_TROPHY => {
                 let k = self.campaign.career();
                 if k.player_team == 0 {
@@ -467,12 +342,12 @@ impl Menus {
                 };
                 Some(victory(
                     background,
-                    line_34(self.campaign.region, k.player_team, i),
+                    line_34(self.campaign.region, k.player_team),
                 ))
             }
             TROPHY_LE_MANS => {
                 let won = self.player_won_24h();
-                match line_35(won, self.n24h_winner_class(), i) {
+                match line_35(won, self.n24h_winner_class()) {
                     Some(l) => Some(victory("winlemans.f24", Some(l))),
                     None => Some(defeat("lose.f24")),
                 }
@@ -512,10 +387,19 @@ impl Menus {
             self.campaign.draw_grid(&exist, &mut self.game.attract_prng);
             p.extend(self.go_to(CHAMPIONSHIP_SEASON));
         } else if k.emails.iter().any(|m| m.class == 0 || m.class == 6) {
-            p.extend(self.go_to(EMAIL));
+            // `DAT_101f9930 = 0xc` with `DAT_101ef624 = 0`: 12 opens on the list.
+            p.extend(self.go_to(EMAIL_LIST));
         } else {
             self.campaign.new_season(region, &mut self.game.attract_prng);
             p.extend(self.go_to(MAIN_MENU));
+        }
+        // `0x10052618`: with `DAT_1024e1cc`, `FUN_10020640(DAT_10071d40 = 11, 0x14)` and
+        // `DAT_101e2e10 = 1`, in all three branches (after the new season, which already added it:
+        // repeated, it does not enter nor spend a draw).
+        if self.campaign.extra_offers[2] {
+            self.campaign
+                .put_career_email(11, 0x14, &mut self.game.attract_prng);
+            self.accepted_code = true;
         }
     }
 
@@ -561,38 +445,36 @@ mod tests {
     #[test]
     fn the_29_writes_class_and_winner_by_cup() {
         assert_eq!(
-            line_29(0, 0).as_deref(),
+            line_29(0).map(|l| l.in_english()).as_deref(),
             Some("GT2 Amateur Challenge Winner!")
         );
         assert_eq!(
-            line_29(6, 0).as_deref(),
+            line_29(6).map(|l| l.in_english()).as_deref(),
             Some("GT2 Amateur Time Attack Winner!")
         );
         assert_eq!(
-            line_29(5, 0).as_deref(),
+            line_29(5).map(|l| l.in_english()).as_deref(),
             Some("GT1 Pro Challenge Winner!")
         );
         assert_eq!(
-            line_29(13, 0).as_deref(),
+            line_29(13).map(|l| l.in_english()).as_deref(),
             Some("Reverse Prototype Challenge Winner!")
         );
         assert_eq!(
-            line_29(17, 0).as_deref(),
+            line_29(17).map(|l| l.in_english()).as_deref(),
             Some("Reverse GT1 Time Attack Winner!")
         );
         assert_eq!(
-            line_29(18, 0),
+            line_29(18),
             None,
             "outside the 18 cups the original writes nothing"
         );
-        assert_eq!(
-            line_29(1, 3).as_deref(),
-            Some("¡Prototipo Amateur Vencedor del reto!")
-        );
-        assert_eq!(
-            line_29(4, 1).as_deref(),
-            Some("Pro Prototype Vainqueur du Challenge !")
-        );
+        // The app translates each part; in Spanish the line starts with «¡».
+        let l = line_29(1).unwrap();
+        assert_eq!(l.parts, ["Prototype Amateur", "Challenge Winner!"]);
+        let upper = |t: &str| t.to_uppercase();
+        assert_eq!(l.join(3, upper), "¡PROTOTYPE AMATEUR CHALLENGE WINNER!");
+        assert_eq!(l.join(1, upper), "PROTOTYPE AMATEUR CHALLENGE WINNER!");
     }
 
     #[test]
@@ -607,12 +489,12 @@ mod tests {
             c.boxes,
             [
                 box_("Congratulations!", [50, 135]),
-                box_("GT1 Amateur Time Attack Winner!", [50, 360]),
+                line_box(line_29(8).unwrap(), [50, 360]),
             ]
         );
         assert!(c.video_board);
         assert_eq!(c.video.as_deref(), Some("trophy04.avi"));
-        assert_eq!(c.footer, "Enter - Next");
+        assert_eq!(c.footer.as_deref(), Some("Enter - Next"));
     }
 
     #[test]
@@ -624,17 +506,18 @@ mod tests {
         let c = m.trophy_scene().unwrap();
         assert_eq!(c.background, "winspr.f24");
         assert_eq!(c.video.as_deref(), Some("trophy03.avi"));
-        assert_eq!(c.boxes[1], box_("Champion, GT1 Sprint Season", [50, 360]));
+        assert_eq!(c.boxes[1], line_box(line_34(0, 0x1d).unwrap(), [50, 360]));
+        assert_eq!(c.boxes[1].text, "Champion, GT1 Sprint Season");
         assert_eq!(
-            line_34(0, 0x1e, 0).as_deref(),
+            line_34(0, 0x1e).map(|l| l.in_english()).as_deref(),
             Some("Champion, GT2 Sprint Season")
         );
         assert_eq!(
-            line_34(0, 0x3b, 0).as_deref(),
+            line_34(0, 0x3b).map(|l| l.in_english()).as_deref(),
             Some("Champion, GT2 Sprint Season")
         );
         assert_eq!(
-            line_34(0, 0x3c, 0).as_deref(),
+            line_34(0, 0x3c).map(|l| l.in_english()).as_deref(),
             Some("Champion, Prototype Sprint Season")
         );
         m.campaign.region = 1;
@@ -646,10 +529,10 @@ mod tests {
             c.boxes[1].text,
             "Champion, Prototype Endurance Season".to_string()
         );
-        assert_eq!(line_34(2, 5, 0), None, "region 2 has no text");
+        assert_eq!(line_34(2, 5), None, "region 2 has no text");
         assert_eq!(
-            line_34(1, 5, 3).as_deref(),
-            Some("¡Campeón, Temporada de resistencia GT1")
+            line_34(1, 5).map(|l| l.join(3, str::to_string)).as_deref(),
+            Some("¡Champion, GT1 Endurance Season")
         );
     }
 
@@ -750,7 +633,7 @@ mod tests {
         m.campaign.careers[0].emails = vec![offer];
         m.go_to(SPRINT_TROPHY);
         m.run_step(Input::Confirm);
-        assert_eq!(m.screen, EMAIL);
+        assert_eq!(m.screen, EMAIL_LIST, "the original's 12 opens on the list");
         assert_eq!(m.campaign.careers[0].player_team, 0);
         let mut m = menus();
         m.campaign.careers[0].player_team = 0x22;
@@ -760,6 +643,51 @@ mod tests {
         assert_eq!(m.screen, MAIN_MENU);
         assert_eq!(m.campaign.careers[0].round, 0);
         assert_eq!(m.campaign.careers[0].emails.len(), 2);
+    }
+
+    /// `0x10052618`: with `DAT_1024e1cc` screen 34 adds the *Cheat Car* offer (class 11, team 0x14,
+    /// card 105) to the career inbox and sets `DAT_101e2e10`; the new season already added it, and
+    /// repeated it does not enter nor spend a draw.
+    #[test]
+    fn the_34_with_flag_e1cc_adds_the_cheat_car_offer() {
+        let offer = Email {
+            class: 6,
+            team: 0x31,
+            ..Email::default()
+        };
+        let mut m = menus();
+        m.campaign.region = 1;
+        m.campaign.extra_offers = [false, false, true];
+        m.campaign.careers[1].player_team = 0x12;
+        m.campaign.careers[1].emails = vec![offer];
+        m.go_to(SPRINT_TROPHY);
+        let before = m.game.attract_prng.clone();
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, EMAIL_LIST);
+        assert!(m.accepted_code);
+        let inbox = &m.campaign.careers[1].emails;
+        assert_eq!(inbox.len(), 2);
+        assert_eq!((inbox[1].class, inbox[1].team, inbox[1].model), (11, 0x14, Some(105)));
+        assert!(!inbox[1].read);
+        let mut r = before;
+        r.rand();
+        assert_eq!(m.game.attract_prng, r, "one rand() for the offer");
+
+        // No offers: the new season adds it; the one from 34 is repeated and does not enter.
+        let mut m = menus();
+        m.campaign.region = 1;
+        m.campaign.extra_offers = [false, false, true];
+        m.campaign.careers[1].player_team = 0x12;
+        m.go_to(SPRINT_TROPHY);
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, MAIN_MENU);
+        let n = m.campaign.careers[1]
+            .emails
+            .iter()
+            .filter(|e| e.class == 11 && e.team == 0x14)
+            .count();
+        assert_eq!(n, 1);
+        assert!(m.accepted_code);
     }
 
     #[test]

@@ -263,10 +263,13 @@ pub fn draw_standings(
         }
         return;
     }
-    if !matches!(
-        menus.screen,
-        frontend::STANDINGS | frontend::SEASON_RESULTS | frontend::LE_MANS_RESULTS
-    ) {
+    // The *End of Season* notice ([`crate::trophies`]) covers 30.
+    if menus.end_of_season_notice.is_some()
+        || !matches!(
+            menus.screen,
+            frontend::STANDINGS | frontend::SEASON_RESULTS | frontend::LE_MANS_RESULTS
+        )
+    {
         if state.inside {
             println!("standings: left screen 15");
             state.inside = false;

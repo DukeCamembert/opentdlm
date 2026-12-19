@@ -2417,6 +2417,8 @@ impl Race {
         self.variant_far_512();
         self.player_without_variant_time();
         crate::ai_body::reconnect(self);
+        // `+0x1ec0` of 10/11 (`RandBelow`, a generator apart from `FUN_00425da0`'s).
+        self.variant_laps_until_pits();
         // `FUN_00425da0` of 9/10/11 comes after `FUN_00420fa0` and before the settling.
         self.qualifying_times();
         self.clock = FixedStepper::new();
@@ -2462,8 +2464,33 @@ impl Race {
         if self.player.race_options.pits_on {
             self.pits_start();
         }
+        self.variant_laps_until_pits();
         // 9/10/11: `FUN_00425da0` needs `DAT_006eac28/eae10`, which arrive with the options.
         self.qualifying_times();
+    }
+
+    /// **`+0x1ec0` of qualifyings 10 and 11** (`FUN_004264c0` `0x426760..0x4267b0`,
+    /// `FUN_004267c0` `0x426a68..0x426ab8`, after `FUN_00424350` and before `FUN_00425da0`):
+    /// for each place `u` of the table `DAT_004bd410` (the player included), `u % DAT_0049ad00`
+    /// (`= 3`) `== 0` -> 0, otherwise `RandBelow(3) + 2`. `CarGateHit` takes one off each lap
+    /// (`0x47c422`) and `FUN_00435af0` sends the car to the pits when it reaches 0. Type 9
+    /// (`FUN_00426240`) does not touch it; the variants also run at the restart.
+    pub fn variant_laps_until_pits(&mut self) {
+        if !matches!(self.kind_raw_session, 10 | 11) {
+            return;
+        }
+        for u in 0..=self.ai.len() {
+            let v = if u % 3 == 0 {
+                0
+            } else {
+                self.smoke.rand_below.below(3) + 2
+            };
+            match self.table_car(u) {
+                Some(0) => self.player.laps.progress.lap_penalty = v,
+                Some(k) => self.ai[k - 1].laps.progress.lap_penalty = v,
+                None => {}
+            }
+        }
     }
 
     // The START.
@@ -5980,6 +6007,40 @@ mod tests {
             c.one_step();
         }
         assert_ne!(c.player.rng_6f239c, mark);
+    }
+
+    /// `+0x1ec0` of qualifyings 10/11 (`FUN_004267c0` `0x426a68..0x426ab8`): the places that are
+    /// multiples of 3 get 0, the others `RandBelow(3) + 2` in table order; type 9 and the race do
+    /// not touch it.
+    #[test]
+    fn the_qualifying_draws_the_laps_until_the_pits() {
+        let Some(mut c) = real_race(6) else {
+            return;
+        };
+        c.kind_raw_session = 11;
+        c.smoke.rand_below = Draw::from_state(4242);
+        c.variant_laps_until_pits();
+        let mut s = Draw::from_state(4242);
+        for u in 0..=c.ai.len() {
+            let expected = if u % 3 == 0 { 0 } else { s.below(3) + 2 };
+            let v = match c.table_car(u) {
+                Some(0) => c.player.laps.progress.lap_penalty,
+                Some(k) => c.ai[k - 1].laps.progress.lap_penalty,
+                None => continue,
+            };
+            assert_eq!(v, expected, "place {u}");
+            assert!(v == 0 || (2..=4).contains(&v));
+        }
+        assert_eq!(c.smoke.rand_below, s, "one draw per place outside the multiples of 3");
+        for kind in [5, 9] {
+            let Some(mut d) = real_race(6) else {
+                return;
+            };
+            d.kind_raw_session = kind;
+            d.ai[0].laps.progress.lap_penalty = 7;
+            d.variant_laps_until_pits();
+            assert_eq!(d.ai[0].laps.progress.lap_penalty, 7, "type {kind}");
+        }
     }
 
     fn real_race(how_many: usize) -> Option<Race> {

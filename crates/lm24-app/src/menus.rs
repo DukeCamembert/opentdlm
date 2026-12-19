@@ -4284,6 +4284,8 @@ pub fn return_to_menus(
         frontend.0.menus.game.player_car
     );
     let mut requests = cup_return(&mut frontend.0.menus, position);
+    // The menu build of `frontend_init` (`FUN_10025e80`): the text of item 0 of screen 24.
+    frontend.0.menus.build_24_text(true);
     // Kinds 3/4: the championship branch of `frontend_init` (`FUN_100196a0` → `FUN_10022e20`).
     let arrival = frontend.0.menus.game.grid.start_order;
     requests.extend(frontend.0.menus.after_championship_race(&arrival));

@@ -1811,7 +1811,8 @@ pub const SCREENS: [DescribedScreen; SCREEN_NUMBER] = [
         0x1003_85e0,
         Some("track.f24"),
         2,
-        2,
+        // `FUN_100389c0`: `_DAT_101f5460 = 5`.
+        5,
         Confirmation::Identified,
         CHALLENGE_ITEMS_TRACK,
         &["Challenge Track", "Load Track Failed", "Error"],
@@ -1823,7 +1824,8 @@ pub const SCREENS: [DescribedScreen; SCREEN_NUMBER] = [
         0x1003_e2e0,
         Some("track.f24"),
         2,
-        2,
+        // `FUN_1003e9c0`: `_DAT_101f56f4 = 5`.
+        5,
         Confirmation::Identified,
         TIME_ATTACK_ITEMS_TRACK,
         &["Select Track", "Completed", "Position", "Completed and Won"],
@@ -2091,7 +2093,8 @@ pub const SCREENS: [DescribedScreen; SCREEN_NUMBER] = [
         0x1003_4620,
         Some("no2.f24"),
         2,
-        4,
+        // `FUN_10034710`: `_DAT_101f7da0 = 5` (5 visible rows, although there are only 4 items).
+        5,
         Confirmation::Detailed,
         ARCADE_ITEMS,
         &[
@@ -6651,10 +6654,12 @@ impl Menus {
             self.progress_animation = ProgressAnimation::default();
         }
         if destination == LAP_RECORDS {
-            // The first drawn frame of 38 (`DrawLapRecords`): clears the offsets and the animation.
+            // The first drawn frame of 38 (`DrawLapRecords`): clears the column and the line, but
+            // **not** the animation: its state (`DAT_101ece24`) and angle (`DAT_101e2d50`) are only
+            // written by the arrows and by the end of the animation. Leaving (Enter/Esc) half way
+            // lets it run on the next entry.
             self.record_column = 0;
             self.record_line = 0;
-            self.record_animation = RecordAnimation::default();
         }
         if destination == TELEMETRY {
             // The first drawn frame of 33 (`FUN_1004a0a0`): the cursor at 0 and both panels in
@@ -7629,10 +7634,28 @@ impl Menus {
                             self.track_animation.pending_swap = true;
                         }
                     }
-                    1 => self.game.weather = walk(self.game.weather, 3),
-                    2 => self.hour_index = walk(self.hour_index, 3),
+                    // Lines 1..3 are type 0: `FUN_1001aa00` plays `0xe` only when the value
+                    // changes (`0x1001ae72`/`0x1001af54`).
+                    1 => {
+                        let new = walk(self.game.weather, 3);
+                        if new != self.game.weather {
+                            p.push(Request::Sound(VALUE_SOUND));
+                        }
+                        self.game.weather = new;
+                    }
+                    2 => {
+                        let new = walk(self.hour_index, 3);
+                        if new != self.hour_index {
+                            p.push(Request::Sound(VALUE_SOUND));
+                        }
+                        self.hour_index = new;
+                    }
                     3 => {
-                        let i = walk(self.current_pits() as u32, 2);
+                        let before = self.current_pits() as u32;
+                        let i = walk(before, 2);
+                        if i != before {
+                            p.push(Request::Sound(VALUE_SOUND));
+                        }
                         self.set_pits(Pits::ALL[i as usize]);
                     }
                     _ => {}
@@ -7642,8 +7665,9 @@ impl Menus {
                 }
             }
             Input::Confirm => {
-                // Plays sound 0 on any event of screen 18.
-                p.push(Request::Sound(VALUE_SOUND));
+                // `FUN_1003cd40` requests sound 0 on every request (`0x1003cd6a`), but slot 0 never
+                // has a sample (`lemans.pck` only fills slots 11..15, `FUN_100098c0`): it is
+                // silent. Enter on line 0 plays the door's `0xb`.
                 match line {
                     0 => self.open_door(RaceOrigin::SelectTrack, p),
                     3 => {
@@ -8485,7 +8509,7 @@ impl Menus {
             self.pending_code = None;
             // `FUN_10048220` (13, 9, 12, 0): global accumulator `_DAT_101e2e20`, sound 0xd every
             // frame, cleared only after 1 s (`0x10048250`/`0x1004825a`).
-            if self.accepted_code && global_flash_screen(self.screen) {
+            if self.accepted_code && self.reads_code_flash() {
                 self.flash_accumulator += dt;
                 if self.flash_accumulator > 1.0 {
                     self.accepted_code = false;
@@ -8540,8 +8564,16 @@ impl Menus {
     /// `FUN_10047ec0` every frame: 19 white lines.
     pub fn code_flash(&self) -> bool {
         self.accepted_code
-            && (global_flash_screen(self.screen)
+            && (self.reads_code_flash()
                 || (self.screen == DRIVER_HISTORY && self.pending_code.is_some()))
+    }
+
+    /// The drawing of the current screen calls `FUN_10048220` with `DAT_101e2e10` on: screens 0,
+    /// 9, 12 and 13 always ([`global_flash_screen`]); screen **10** (`FUN_100351d0`, `0x10035362`)
+    /// only inside the *New Cup Available* notice branch (`DAT_101e2988 != 0`).
+    fn reads_code_flash(&self) -> bool {
+        global_flash_screen(self.screen)
+            || (self.screen == TIME_ATTACK_CHALLENGE && self.cup.news_notice)
     }
 
     /// Advances the animation of screen 21 by `dt` seconds (`0x100422f4`..`0x1004247c`): the angle
@@ -8743,6 +8775,9 @@ impl Menus {
             Input::Confirm => {
                 self.options.language = i;
                 if self.previous == OPTIONS {
+                    // `FUN_10025d50` builds the menus again with screen 36 active: item 0 of 24
+                    // becomes *Race*.
+                    self.build_24_text(false);
                     p.extend(self.go_to(OPTIONS));
                 } else {
                     self.writing_name = true;
@@ -12037,6 +12072,10 @@ mod tests {
                 Action::Screen(MAIN_MENU),
             ]
         );
+        // `FUN_10034710`: style 2 and 5 visible rows.
+        assert_eq!((SCREENS[41].number, SCREENS[41].style, SCREENS[41].visible), (41, 2, 5));
+        assert_eq!((SCREENS[25].number, SCREENS[25].style, SCREENS[25].visible), (25, 2, 5));
+        assert_eq!((SCREENS[26].number, SCREENS[26].style, SCREENS[26].visible), (26, 2, 5));
         let known = SCREENS
             .iter()
             .flat_map(|e| e.items)
@@ -13763,6 +13802,21 @@ mod tests {
         m.blocks[NEXT_RACE as usize].selected = 3;
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, CHAMPIONSHIP_SEASON, "the Back of 40");
+    }
+
+    #[test]
+    fn screen_18_plays_0xe_only_when_the_value_changes_and_enter_is_silent() {
+        let mut m = menus();
+        m.go_to(SELECT_TRACK);
+        m.mut_block().selected = 1;
+        m.game.weather = 0;
+        assert!(m.run_step(Input::Left).is_empty(), "stops at 0: no sound");
+        assert_eq!(m.run_step(Input::Right), vec![Request::Sound(VALUE_SOUND)]);
+        // Enter on a line with no action: the original's sound 0 is silent.
+        assert!(m.run_step(Input::Confirm).is_empty());
+        m.mut_block().selected = 3;
+        assert!(m.run_step(Input::Left).is_empty(), "pits already Off");
+        assert_eq!(m.run_step(Input::Right), vec![Request::Sound(VALUE_SOUND)]);
     }
 
     #[test]
@@ -15836,6 +15890,21 @@ mod tests {
     }
 
     #[test]
+    fn flash_runs_on_10_only_with_the_new_cup_notice() {
+        let mut m = menus();
+        write_in_45(&mut m, "endoffers");
+        m.go_to(TIME_ATTACK_CHALLENGE);
+        m.cup.news_notice = false;
+        assert!(!m.code_flash(), "without DAT_101e2988 screen 10 does not call FUN_10048220");
+        assert!(m.advance_code(0.5).is_empty());
+        m.cup.news_notice = true;
+        assert!(m.code_flash());
+        assert_eq!(m.advance_code(0.5), vec![Request::Sound(CODE_FLASH_SOUND)]);
+        assert!(m.advance_code(0.6).is_empty(), "after 1.0 s DAT_101e2e10 is cleared");
+        assert!(!m.accepted_code);
+    }
+
+    #[test]
     fn the_45_code_cancels_if_screen_change_during_flash() {
         let mut m = menus();
         write_in_45(&mut m, "endoffers");
@@ -16750,6 +16819,28 @@ mod tests {
         let p = m.run_step(Input::Return);
         assert_eq!(m.screen, FASTEST_LAP_RECORDS);
         assert!(p.contains(&Request::Sound(ESCAPE_SOUND)));
+    }
+
+    /// Entering 38 does not clear the animation (`DAT_101ece24` and `DAT_101e2d50` are only written
+    /// by the arrows and by the end of the animation): leaving half way through a → and coming
+    /// back finishes it on the new entry, at column −1.
+    #[test]
+    fn interrupted_38_animation_resumes_on_next_entry() {
+        let mut m = no_38(5);
+        m.run_step(Input::Right);
+        m.advance_records(0.1);
+        let a = m.record_animation;
+        assert_eq!(a.direction, 3);
+        m.run_step(Input::Return);
+        m.advance_records(1.0);
+        assert_eq!(m.record_animation, a, "outside 38 it stays still");
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, LAP_RECORDS);
+        assert_eq!(m.record_animation, a);
+        assert_eq!((m.record_column, m.record_line), (0, 0));
+        m.advance_records(1.0);
+        assert_eq!(m.record_column, -1);
+        assert_eq!(m.record_animation.direction, 0);
     }
 
     #[test]

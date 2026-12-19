@@ -366,6 +366,11 @@ impl Menus {
         }
         match self.screen {
             CHALLENGE_TROPHY => {
+                // `FUN_100375f0`: with `DAT_1024e1c8` (all 18 cups done) it turns on
+                // `DAT_101e2e10`, the code flash, before clearing the cup races.
+                if self.campaign.extra_offers[1] {
+                    self.accepted_code = true;
+                }
                 self.clear_cup_done_races();
                 p.extend(self.go_to(TIME_ATTACK_CHALLENGE));
                 self.previous = MAIN_MENU;

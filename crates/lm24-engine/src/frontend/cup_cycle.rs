@@ -115,8 +115,10 @@ pub struct CupCycle {
     /// `DAT_101ee2a8`: the accumulator (ms) of the blinking notices, shared by the screens and
     /// never reset on entry.
     pub notice_ms: i32,
-    /// A race of this cup was already run (for *Re-Race*).
-    pub ran_race: bool,
+    /// Item 0 of screen 24 says *Re-Race* (`DAT_101f4f48`, the stored item text). Only written by
+    /// the menu build ([`Menus::build_24_text`]) and by entering 24 with the cup changed
+    /// ([`Menus::enter_in_24`]).
+    pub re_race: bool,
     /// `DAT_101e2cd0`: the position in the carousel of screen 26.
     pub carousel: usize,
     /// `DAT_10095a80`: alpha of the text of screen 26: 255 on entry, 250 at rest after any
@@ -455,13 +457,22 @@ impl Menus {
 
     // --- screen 24
 
-    /// *Re-Race*: Challenge, same cup (`DAT_101ee71c == DAT_1021f201`), already raced, and the
-    /// first of `+0x20d44` is not `+0x20e04`.
+    /// Item 0 of screen 24 says *Re-Race*: the text stored by the menu build ([`CupCycle::re_race`]).
     fn is_re_race(&self) -> bool {
-        !self.game.time_attack
-            && self.cup.ran_race
-            && self.cup.previous_cup == self.campaign.stage
+        self.cup.re_race
+    }
+
+    /// The text of item 0 of screen 24 when the menus are built (constructor `0x10038220`, called
+    /// by `FUN_10025d50` in `frontend_init` and on the *Options* language change): *Re-Race* in
+    /// the Challenge (`DAT_1009332c != 0`), with `+0x20d44[0]` different from `+0x20e04`, coming
+    /// back from a race (`+0x18 != 0`: `returning`) and the current screen not 36
+    /// (`DAT_101f9930 != 0x24`); otherwise *Race*. Afterwards only entering 24 with the cup
+    /// changed changes it.
+    pub fn build_24_text(&mut self, returning: bool) {
+        self.cup.re_race = returning
+            && !self.game.time_attack
             && self.game.grid.start_order[0] != self.game.player_car
+            && self.screen != PLAYER_NAME;
     }
 
     /// The 4 items that screen 24 draws (*Back* takes the place of the 4th).
@@ -483,9 +494,14 @@ impl Menus {
         ]
     }
 
-    /// On entry the constructor sets the selection to 0.
+    /// On entry the selection goes to 0 and, with the cup changed (`DAT_101ee71c !=
+    /// DAT_1021f201`), item 0 becomes *Race* (`FUN_10037fb0`, first frame). With the same cup the
+    /// text that was there stays.
     pub(super) fn enter_in_24(&mut self) {
         self.blocks[CUP_CENTER as usize].selected = 0;
+        if self.cup.previous_cup != self.campaign.stage {
+            self.cup.re_race = false;
+        }
     }
 
     /// *Race* on screen 24 (`FUN_10037d50` case 0). Time Attack: adds 1 to the race index
@@ -543,7 +559,11 @@ impl Menus {
 
     // --- screen 26
 
-    /// On entering 26 the carousel starts at the first race (`DAT_101e2cd0 = 0`).
+    /// On entering 26 (`FUN_1003e2e0`, first frame) the carousel starts at the first race
+    /// (`DAT_101e2cd0 = 0`), with the angle at 0 and the alpha at 255. The selection
+    /// (`DAT_101f56ec`) does **not** go back to 0: only constructor `FUN_1003e9c0` sets it, when
+    /// the menus are built. The rotation (`DAT_101e2cc4`) is not reset either, but it is never half
+    /// way on exit (the keys are off while it runs).
     pub(super) fn enter_in_26(&mut self) {
         self.cup.carousel = 0;
         self.cup.alpha_26 = INITIAL_ALPHA_26;
@@ -551,7 +571,6 @@ impl Menus {
         self.cup.going_down_alpha = false;
         self.cup.angle_26 = 0.0;
         self.cup.start_26 = 0.0;
-        self.blocks[TIME_ATTACK_TRACK as usize].selected = 0;
     }
 
     /// The poses of the tracks in the carousel of 26 in this frame, in drawing order (race order,
@@ -800,7 +819,6 @@ impl Menus {
         if gain_car != 0 {
             self.cup.new_car = gain_car;
         }
-        self.cup.ran_race = true;
         let total = self
             .cup
             .races
@@ -1335,24 +1353,43 @@ mod tests {
     }
 
     #[test]
-    fn the_24_re_race_only_in_challenge_in_same_cup_after_of_run_without_win() {
+    fn the_24_re_race_is_chosen_on_menu_build_and_only_a_changed_cup_clears_it() {
         let mut m = menus();
         m.campaign.stage = 2;
         m.cup.previous_cup = 2;
         m.game.player_car = 45;
         m.game.grid.start_order[0] = 12;
         m.go_to(CUP_CENTER);
-        assert_eq!(labels(&m)[0], "Race", "not raced yet");
-        m.cup.ran_race = true;
-        assert_eq!(labels(&m)[0], "Re-Race");
+        assert_eq!(labels(&m)[0], "Race", "startup (`+0x18 == 0`) builds Race");
+        m.build_24_text(true);
+        assert_eq!(labels(&m)[0], "Re-Race", "returning, Challenge, 1st != player");
+        // The built text stays: changing the car or the order afterwards does not change it (the
+        // original only chooses it in constructor `0x10038220`).
         m.game.grid.start_order[0] = 45;
+        m.go_to(CUP_CENTER);
+        assert_eq!(labels(&m)[0], "Re-Race");
+        m.build_24_text(true);
         assert_eq!(labels(&m)[0], "Race", "won");
         m.game.grid.start_order[0] = 12;
+        m.game.time_attack = true;
+        m.build_24_text(true);
+        assert_eq!(labels(&m)[0], "Race", "Time Attack");
+        m.game.time_attack = false;
+        m.build_24_text(false);
+        assert_eq!(labels(&m)[0], "Race", "not returning");
+        m.build_24_text(true);
+        m.screen = PLAYER_NAME;
+        m.build_24_text(true);
+        assert!(!m.cup.re_race, "built with screen 36 active");
+        // Entering with the cup changed gives Race; with the same cup the text stays.
+        m.screen = CUP_CENTER;
+        m.build_24_text(true);
         m.cup.previous_cup = 3;
+        m.go_to(CUP_CENTER);
         assert_eq!(labels(&m)[0], "Race", "the cup changed");
         m.cup.previous_cup = 2;
-        m.game.time_attack = true;
-        assert_eq!(labels(&m)[0], "Race", "Time Attack");
+        m.go_to(CUP_CENTER);
+        assert_eq!(labels(&m)[0], "Race", "back to the same cup: stays Race until the next build");
     }
 
     #[test]
@@ -1586,6 +1623,10 @@ mod tests {
         m.go_to(TIME_ATTACK_TRACK);
         m.run_step(Input::Return);
         assert_eq!(m.screen, CUP_CENTER);
+        // Entering does not reset the selection (only constructor `FUN_1003e9c0` sets it to 0).
+        m.blocks[TIME_ATTACK_TRACK as usize].selected = 1;
+        m.go_to(TIME_ATTACK_TRACK);
+        assert_eq!(m.block().selected, 1);
     }
 
     #[test]
@@ -1658,7 +1699,6 @@ mod tests {
         m.after_cup_race(3);
         assert_eq!(m.campaign.done_races[1][0], 3);
         m.game.session_kind = 2;
-        assert!(m.cup.ran_race);
         assert_eq!(m.cup.previous_cup, 0, "only screen 10 writes it");
         m.campaign.cup_race[1] = 1;
         m.after_cup_race(1);
@@ -1768,6 +1808,13 @@ mod tests {
         assert_eq!(m.campaign.done_races[2], [3; RACES_PER_CUP]);
         assert!(m.campaign.cup_victory[2][0]);
         assert_eq!(m.screen, TIME_ATTACK_CHALLENGE);
+        assert!(!m.accepted_code, "without DAT_1024e1c8 the flash stays off");
+        // With `DAT_1024e1c8` (all 18 cups) it turns `DAT_101e2e10` on.
+        m.campaign.extra_offers[1] = true;
+        m.screen = CHALLENGE_TROPHY;
+        m.trophy_screen(Input::Confirm, &mut p);
+        assert!(m.accepted_code);
+        assert_eq!((m.screen, m.previous), (TIME_ATTACK_CHALLENGE, MAIN_MENU));
     }
 
     #[test]

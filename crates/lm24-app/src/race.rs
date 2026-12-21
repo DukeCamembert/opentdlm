@@ -154,6 +154,23 @@ pub fn initial_rain_6eae14(world: &lm24_engine::world::World, e60: Option<i32>) 
         .or(e60)
 }
 
+/// The `DAT_00706268` that `FUN_0048f890(condition)` sets when the time scale is ≠ 0 (`0x48f8ba`):
+/// the 1st byte (`rain`) of condition `condition` of `june.ws`. `false` without the file or outside
+/// the list.
+pub fn initial_condition_rain(root: &Path, condition: i32) -> bool {
+    let path = game_dir::data_dir(root).join("Weather").join("june.ws");
+    lm24_data::ws::WeatherScript::open(path).is_ok_and(|ws| condition_rain(&ws, condition))
+}
+
+/// The `rain` (1st byte) of condition `condition` of `june.ws`, as `FUN_0048f890` copies it to
+/// `DAT_00706268`. `false` outside the list.
+pub fn condition_rain(ws: &lm24_data::ws::WeatherScript, condition: i32) -> bool {
+    usize::try_from(condition)
+        .ok()
+        .and_then(|i| ws.conditions.get(i))
+        .is_some_and(|c| c.rain != 0)
+}
+
 /// The grid that the frontend writes for the race: the session kind (`+0x209d8`), the car list, the
 /// starting order and the options.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +248,10 @@ pub struct SessionGrid {
     /// [`FrontendGrid::rain_20e60`]: the `DAT_006eae14` that stays when the `.coN` does not write
     /// it.
     pub rain_20e60: Option<i32>,
+    /// `+0x20e54` and `+0x20e58` ([`FrontendGrid::hour_and_scale`] `[1]`/`[2]`): the time scale and
+    /// the initial `june.ws` condition. With a scale ≠ 0, `FUN_00465710` calls
+    /// `FUN_0048f890(+0x20e58)`.
+    pub scale_and_condition: [i32; 2],
     /// O [`FrontendGrid::laps_20e48`].
     pub laps_20e48: u32,
     /// O [`FrontendGrid::race_20e44`].
@@ -258,6 +279,7 @@ impl SessionGrid {
             player_index: 0,
             session_kind: 0,
             rain_20e60: None,
+            scale_and_condition: [0, 0],
             laps_20e48: 0,
             race_20e44: lm24_engine::pits::DAT_6EADF8,
             test_car_20c78: false,
@@ -290,6 +312,7 @@ impl SessionGrid {
             player_index: player,
             session_kind: g.session_kind as i32,
             rain_20e60: g.rain_20e60,
+            scale_and_condition: [g.hour_and_scale[1], g.hour_and_scale[2]],
             laps_20e48: g.laps_20e48,
             race_20e44: g.race_20e44 as i32,
             test_car_20c78: g.test_car_20c78,
@@ -313,6 +336,7 @@ impl SessionGrid {
             player_index: 0,
             session_kind: 8,
             rain_20e60: g.rain_20e60,
+            scale_and_condition: [g.hour_and_scale[1], g.hour_and_scale[2]],
             laps_20e48: g.laps_20e48,
             race_20e44: g.race_20e44 as i32,
             test_car_20c78: g.test_car_20c78,
@@ -362,6 +386,7 @@ pub fn choice_grid(
             SessionGrid {
                 session_kind: g.session_kind as i32,
                 rain_20e60: g.rain_20e60,
+                scale_and_condition: [g.hour_and_scale[1], g.hour_and_scale[2]],
                 laps_20e48: g.laps_20e48,
             race_20e44: g.race_20e44 as i32,
                 test_car_20c78: g.test_car_20c78,
@@ -2120,17 +2145,25 @@ impl Race {
             let hour = world.weather.seconds_hour as i32 % lm24_data::race_24h::DAY_SECONDS;
             c.player.dat_7062e0 = hour;
             // `FUN_004235d0` → `FUN_0042c930` (before the race): the rain ramp `DAT_006c1ab0` =
-            // `0x1000000` without rain.
+            // `0x1000000` without rain (`DAT_00706268 == 0`), else `(0x6eae14·0x10e + 0xcd6)·0x1000`
+            // capped at `0x1000000`. `0x706268`/`0x6eae14` are those of `FUN_00465710`: from the
+            // `.coN` code or, with a time scale ≠ 0, the `0x706268` of `FUN_0048f890(+0x20e58)`
+            // (the `rain` of the initial `june.ws` condition, `0x48f8ba`) and the frontend's
+            // `0x6eae14`.
             {
                 use lm24_data::race_24h::{severity_target, SEVERITY_LEVEL_MAX};
                 let k = world
                     .weather
                     .color_index
                     .and_then(|i| crate::branch_binding::code_weather(i as i32));
-                c.player.dat_6c1ab0 = match k {
-                    Some(k) if k.v706268 != 0 => {
-                        severity_target(k.v6eae14 as u32).min(SEVERITY_LEVEL_MAX)
-                    }
+                let [scale, condition] = grid.scale_and_condition;
+                let raining = match k {
+                    Some(k) => k.v706268 != 0,
+                    None if scale != 0 => initial_condition_rain(root, condition),
+                    None => false,
+                };
+                c.player.dat_6c1ab0 = match rain {
+                    Some(e14) if raining => severity_target(e14 as u32).min(SEVERITY_LEVEL_MAX),
                     _ => SEVERITY_LEVEL_MAX,
                 };
             }
@@ -7310,6 +7343,7 @@ QUALIFY 2 300 3 3
             player_index: 0,
             session_kind: 8,
             rain_20e60: None,
+            scale_and_condition: [0, 0],
             laps_20e48: 0,
             race_20e44: 300_000,
             test_car_20c78: false,
@@ -10205,5 +10239,17 @@ QUALIFY 2 300 3 3
                 "AI {i} only covered {covered:.1} E of {total:.1} E"
             );
         }
+    }
+
+    /// With a time scale ≠ 0, `0x706268` is the `rain` of the initial condition (`FUN_0048f890`).
+    #[test]
+    fn rain_of_24h_is_that_of_initial_ws_condition() {
+        let ws = lm24_data::ws::WeatherScript::parse(
+            "WCONDNUM 2\nWCOND 0 0 0 0 0 0 0 0 40 ;Sun\nWCOND 1 1 0 0 0 0 0 300 40 ;Rain\nWCONDTABLE 0 100\nWCONDTABLE 0 100\n",
+        );
+        assert!(!super::condition_rain(&ws, 0));
+        assert!(super::condition_rain(&ws, 1));
+        assert!(!super::condition_rain(&ws, 2));
+        assert!(!super::condition_rain(&ws, -1));
     }
 }

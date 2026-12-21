@@ -48,7 +48,7 @@ pub fn draw_particles(
     drawing: Option<Res<FrameDrawing>>,
     race: Option<Res<crate::Race>>,
     mut commands: Commands,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut reserve: Local<ParticleReserve>,

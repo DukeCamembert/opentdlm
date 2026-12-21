@@ -144,7 +144,8 @@ fn prepare_pipes(mut commands: Commands, cache: Res<PipelineCache>) {
 
 #[allow(clippy::too_many_arguments)]
 fn question(
-    view: ViewQuery<(&ExtractedCamera, &ViewDepthStencilTexture, &Msaa)>,
+    // Only on the main camera (the last one): the [`crate::LayerCamera`]s draw before it.
+    view: ViewQuery<(&ExtractedCamera, &ViewDepthStencilTexture, &Msaa), Without<crate::LayerCamera>>,
     q: Option<Res<SunQuestion>>,
     pipes: Option<Res<Pipes>>,
     response: Option<Res<ResponseBuffer>>,

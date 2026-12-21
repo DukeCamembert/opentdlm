@@ -115,7 +115,7 @@ fn startup(mut commands: Commands, mut egui: ResMut<EguiGlobalSettings>) {
 /// built it also clears to dark, so no garbage is left in the window).
 fn cameras_for_tab(
     images: Res<images::Images>,
-    mut three_d: Query<&mut Camera, (With<Camera3d>, Without<UiOverlayCamera>)>,
+    mut three_d: Query<&mut Camera, (With<Camera3d>, Without<UiOverlayCamera>, Without<lm24_render_bevy::LayerCamera>)>,
     mut interface: Query<&mut Camera, With<UiOverlayCamera>>,
 ) {
     let mut any_3d = false;

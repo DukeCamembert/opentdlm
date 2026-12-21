@@ -254,7 +254,7 @@ fn pieces(w: &Wheels, camera_in_body: [f32; 3]) -> Vec<(usize, WheelPiece, [[f32
 pub fn update(
     state: Res<crate::state::State>,
     mut wheels: ResMut<SceneWheels>,
-    camera: Query<&Transform, With<Camera3d>>,
+    camera: Query<&Transform, lm24_render_bevy::MainCamera>,
     mut squares: Query<&mut Visibility, With<lm24_render_bevy::RenderWheel>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {

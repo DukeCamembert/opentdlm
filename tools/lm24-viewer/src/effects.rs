@@ -217,7 +217,7 @@ fn headlight_rotation(o: &[[f32; 3]; 3], e: &[Vec3; 3]) -> f32 {
 pub fn lights(
     state: Res<State>,
     effects: Res<SceneEffects>,
-    camera: Query<&Transform, With<Camera3d>>,
+    camera: Query<&Transform, lm24_render_bevy::MainCamera>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {

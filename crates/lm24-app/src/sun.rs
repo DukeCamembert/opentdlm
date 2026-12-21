@@ -172,7 +172,7 @@ pub struct SunPiece;
 pub fn draw_sun(
     drawing: Option<ResMut<crate::drawing_bevy::FrameDrawing>>,
     mut commands: Commands,
-    camera: Query<(&Camera, &Transform, &Projection), With<Camera3d>>,
+    camera: Query<(&Camera, &Transform, &Projection), lm24_render_bevy::MainCamera>,
     sky: Query<&lm24_render_bevy::SkyScale>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
@@ -224,6 +224,12 @@ pub fn draw_sun(
                     bevy::camera::visibility::NoFrustumCulling,
                 ))
                 .id();
+            if i == DISC {
+                // The disc comes right after the sky, before the grid and the light glow.
+                commands
+                    .entity(e)
+                    .insert(bevy::camera::visibility::RenderLayers::layer(lm24_render_bevy::TRACK_LAYER));
+            }
             r.pieces.push((e, m));
         }
     }

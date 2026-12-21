@@ -207,7 +207,7 @@ pub fn draw_shadow(
     drawing: Option<Res<FrameDrawing>>,
     race: Option<Res<crate::Race>>,
     mut commands: Commands,
-    camera: Query<(&GlobalTransform, &Projection), With<Camera3d>>,
+    camera: Query<(&GlobalTransform, &Projection), lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut mesh: Local<ShadowMesh>,

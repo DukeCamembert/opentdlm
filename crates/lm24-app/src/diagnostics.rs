@@ -418,7 +418,7 @@ fn context(
     frame: u32,
     race: &crate::race::Race,
     view: &View,
-    camera: &Query<(&GlobalTransform, &Frustum, &Projection, &Camera), With<Camera3d>>,
+    camera: &Query<(&GlobalTransform, &Frustum, &Projection, &Camera), lm24_render_bevy::MainCamera>,
     total: usize,
     without_index: usize,
 ) -> Context {
@@ -474,7 +474,7 @@ pub fn log_drawing(
     view: Res<View>,
     meshes: Res<Assets<Mesh>>,
     cars: CarsQuery,
-    camera: Query<(&GlobalTransform, &Frustum, &Projection, &Camera), With<Camera3d>>,
+    camera: Query<(&GlobalTransform, &Frustum, &Projection, &Camera), lm24_render_bevy::MainCamera>,
     without_index: Query<
         Entity,
         (
@@ -515,7 +515,7 @@ pub fn log_drawing_in_post_update(
     view: Res<View>,
     meshes: Res<Assets<Mesh>>,
     cars: CarsQuery,
-    camera: Query<(&GlobalTransform, &Frustum, &Projection, &Camera), With<Camera3d>>,
+    camera: Query<(&GlobalTransform, &Frustum, &Projection, &Camera), lm24_render_bevy::MainCamera>,
     without_index: Query<
         Entity,
         (

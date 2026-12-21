@@ -224,7 +224,7 @@ fn wheel_centers(
 pub fn update_wheels(
     wheels: Option<ResMut<CarsWheels>>,
     race: Option<Res<crate::Race>>,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, lm24_render_bevy::MainCamera>,
     cars: Query<(&CarWheels, &Transform)>,
     mut old: Query<&mut Visibility, With<lm24_render_bevy::RenderWheel>>,
     meshes: Option<ResMut<Assets<Mesh>>>,

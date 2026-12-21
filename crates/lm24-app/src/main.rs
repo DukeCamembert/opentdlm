@@ -504,7 +504,7 @@ fn capture_if_requested(
     view: Res<View>,
     race: Option<Res<Race>>,
     menus: Option<Res<menus::AppMenus>>,
-    cam: Query<&GlobalTransform, With<Camera3d>>,
+    cam: Query<&GlobalTransform, lm24_render_bevy::MainCamera>,
 ) {
     let Ok(destination) = std::env::var("LM24_SCREENSHOT") else {
         return;
@@ -1552,7 +1552,7 @@ fn camera_mouse(mut wheel: MessageReader<MouseWheel>, mut view: ResMut<View>) {
 fn apply_camera(
     view: Res<View>,
     screen: Option<Res<engine_screens::ScreenState>>,
-    mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), With<Camera3d>>,
+    mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), lm24_render_bevy::MainCamera>,
 ) {
     let screen_changed = screen.as_ref().is_some_and(|e| e.is_changed());
     if !view.is_changed() && !screen_changed {

@@ -103,6 +103,8 @@ fn update(
                     visible,
                     // The mesh changes every frame: without the computed culling box.
                     bevy::camera::visibility::NoFrustumCulling,
+                    // `[0x6fd7cc]` in `RaceRender`: after the grid, before the light glow.
+                    bevy::camera::visibility::RenderLayers::layer(lm24_render_bevy::TRACK_LAYER),
                 ))
                 .id();
             mesh.entity = Some(e);
@@ -128,7 +130,7 @@ fn mark_material(texture: Option<Handle<Image>>) -> StandardMaterial {
 pub fn draw_marks(
     race: Option<Res<crate::Race>>,
     mut commands: Commands,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     images: Option<ResMut<Assets<Image>>>,

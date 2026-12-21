@@ -39,7 +39,7 @@ pub fn fog_end(dist: f32) -> f32 {
 pub fn apply_fog(
     drawing: Option<Res<FrameDrawing>>,
     mut commands: Commands,
-    cameras: Query<(Entity, Option<&DistanceFog>), With<Camera3d>>,
+    cameras: Query<(Entity, Option<&DistanceFog>), lm24_render_bevy::MainCamera>,
     mut logged: Local<bool>,
 ) {
     let target = drawing.as_deref().and_then(FrameDrawing::frame_fog).map(|(c, d)| {
@@ -205,7 +205,7 @@ impl Square {
 pub fn draw_rain(
     drawing: Option<Res<FrameDrawing>>,
     mut commands: Commands,
-    camera: Query<(&Transform, &Projection), With<Camera3d>>,
+    camera: Query<(&Transform, &Projection), lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     images: Option<ResMut<Assets<Image>>>,

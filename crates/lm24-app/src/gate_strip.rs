@@ -177,7 +177,7 @@ pub fn draw_strip(
     mut commands: Commands,
     race: Option<Res<crate::Race>>,
     session: Option<Res<crate::branch_binding::RaceSession>>,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, lm24_render_bevy::MainCamera>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<StripState>,

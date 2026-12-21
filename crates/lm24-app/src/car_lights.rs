@@ -539,7 +539,7 @@ pub fn car_lights(
     mut commands: Commands,
     // The `Transform` (not the `GlobalTransform`, only propagated in `PostUpdate`): the eye must be
     // that of this frame.
-    camera: Query<&Transform, With<Camera3d>>,
+    camera: Query<&Transform, lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut reserve: Local<LightsReserve>,
@@ -689,13 +689,15 @@ pub struct GlowReserve {
 }
 
 /// The 2nd pass of the lights (`FUN_004150f0`): per visible car, one glow per headlight and rear
-/// light, added to the screen.
+/// light, added without a z-buffer. They go on [`lm24_render_bevy::GLOW_LAYER`]: the glow camera
+/// draws them after the track and before the objects, as `RaceRender` does; the objects cover
+/// them.
 #[allow(clippy::too_many_arguments)]
 pub fn lights_glows(
     drawing: Option<Res<FrameDrawing>>,
     race: Option<Res<crate::Race>>,
     mut commands: Commands,
-    camera: Query<(&Transform, &Projection), With<Camera3d>>,
+    camera: Query<(&Transform, &Projection), lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut reserve: Local<GlowReserve>,
@@ -803,6 +805,9 @@ pub fn lights_glows(
                 Transform::default(),
                 Visibility::Hidden,
                 bevy::camera::visibility::NoFrustumCulling,
+                // On the glow camera: above the track and below the objects, which the main camera
+                // draws afterwards with the depth of the track.
+                bevy::camera::visibility::RenderLayers::layer(lm24_render_bevy::GLOW_LAYER),
             ))
             .id();
         reserve.items.push((e, m));

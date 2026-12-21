@@ -56,7 +56,7 @@ pub fn spark_vertices(
 pub fn draw_sparks(
     drawing: Option<Res<FrameDrawing>>,
     mut commands: Commands,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut state: Local<SparkState>,

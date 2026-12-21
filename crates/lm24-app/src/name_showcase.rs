@@ -98,7 +98,7 @@ pub fn name_showcase(
     mut state: Local<ShowcaseState>,
     background: Option<ResMut<ClearColor>>,
     mut meshes: Query<(&mut Visibility, Option<&crate::DrawnCarOf>), With<Mesh3d>>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), lm24_render_bevy::MainCamera>,
 ) {
     if *phase != crate::menus::Phase::RecordName {
         *state = ShowcaseState::default();

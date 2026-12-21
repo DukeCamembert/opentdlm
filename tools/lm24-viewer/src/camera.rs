@@ -218,7 +218,7 @@ pub fn apply(
     view: Res<View>,
     area: Res<FreeArea>,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<(&mut Transform, &mut Camera), (With<Camera3d>, Without<UiOverlayCamera>)>,
+    mut cameras: Query<(&mut Transform, &mut Camera), (With<Camera3d>, Without<UiOverlayCamera>, Without<lm24_render_bevy::LayerCamera>)>,
 ) {
     let scale = window.scale_factor();
     let (w, h) = (window.physical_width(), window.physical_height());

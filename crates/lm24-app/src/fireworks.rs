@@ -371,7 +371,7 @@ pub fn draw_fireworks(
     race: Option<Res<crate::Race>>,
     drawing: Option<ResMut<crate::drawing_bevy::FrameDrawing>>,
     mut commands: Commands,
-    camera: Query<(&Transform, &Projection), With<Camera3d>>,
+    camera: Query<(&Transform, &Projection), lm24_render_bevy::MainCamera>,
     (meshes, materials, images): (
         Option<ResMut<Assets<Mesh>>>,
         Option<ResMut<Assets<StandardMaterial>>>,

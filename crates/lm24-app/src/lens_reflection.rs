@@ -121,7 +121,7 @@ pub fn headlight_reflection(
     drawing: Option<Res<crate::drawing_bevy::FrameDrawing>>,
     mut commands: Commands,
     // The `Transform` of this frame (`GlobalTransform` is only propagated in `PostUpdate`).
-    camera: Query<(&Camera, &Transform, &Projection), With<Camera3d>>,
+    camera: Query<(&Camera, &Transform, &Projection), lm24_render_bevy::MainCamera>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut reserve: Local<ReflectionReserve>,

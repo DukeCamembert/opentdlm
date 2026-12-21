@@ -230,7 +230,7 @@ pub fn update_glow(
     glow: Option<ResMut<CarsGlow>>,
     race: Option<Res<crate::Race>>,
     drawing: Option<Res<crate::drawing_bevy::FrameDrawing>>,
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, lm24_render_bevy::MainCamera>,
     cars: Query<(&CarGlow, &Transform, &mut Visibility)>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     menus: Option<Res<crate::menus::AppMenus>>,

@@ -99,6 +99,12 @@ impl Plugin for PluginSceneRender {
             PostUpdate,
             sky_follows_camera.before(bevy::transform::TransformSystems::Propagate),
         );
+        // Before Bevy fits the projection to the window and the frusta are computed.
+        app.add_systems(
+            PostUpdate,
+            layer_cameras_follow_main.before(bevy::camera::CameraUpdateSystems),
+        );
+        app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<LayerCamera>::default());
         app.add_plugins((
             raw_color::MixInGamaPlugin,
             ui_add::SumInUiPlugin,
@@ -110,7 +116,7 @@ impl Plugin for PluginSceneRender {
 /// Turns every panel towards the camera, around Y only (a vertical billboard whose width is the
 /// screen horizontal, as in the engine).
 pub fn billboard_system(
-    camera: Query<&GlobalTransform, With<Camera3d>>,
+    camera: Query<&GlobalTransform, MainCamera>,
     mut panels: Query<&mut Transform, With<EdgePanel>>,
 ) {
     let Ok(cam) = camera.single() else {
@@ -196,9 +202,13 @@ pub fn draw(
     // [`TrackCell`], so cells can be culled per frame through `Visibility` without changing the
     // `Scene`. The mode is part of the key: the same texture can be opaque, colour-keyed (`Mask`)
     // or blended, and the material must respect it.
-    let mut groups: HashMap<(usize, usize, Mode, u8), Group> = HashMap::new();
+    // The 5th part of the key: the face belongs to the grid (`DrawTrackTiles`, before the light
+    // glow) and not to the alpha bucket (`g_dwGfxDrawAlphas`, after the objects): it goes on
+    // [`TRACK_LAYER`].
+    let mut groups: HashMap<(usize, usize, Mode, u8, bool), Group> = HashMap::new();
     for d in &scene.drawables {
         let lit = d.pass == Pass::Lit;
+        let from_grid = d.phase == Phase::Grid;
         let from_track = (d.phase == Phase::Grid && (d.pass == Pass::Base || lit))
             || (d.phase == Phase::Transparencies && d.pass == Pass::Accumulated);
         if !from_track {
@@ -226,12 +236,12 @@ pub fn draw(
                 continue;
             };
             if lit {
-                let g = groups.entry((index, *cell, d.mode, 2)).or_default();
+                let g = groups.entry((index, *cell, d.mode, 2, from_grid)).or_default();
                 g.push_face(face.vertices, face.uv2, None, [0; 3], [0; 3]);
                 continue;
             }
             let class = u8::from(matches!(face.material_code, 1 | 7));
-            let g = groups.entry((index, *cell, d.mode, class)).or_default();
+            let g = groups.entry((index, *cell, d.mode, class, from_grid)).or_default();
             let colors = table.map(|t| {
                 face.color
                     .map(|i| t.get(i as usize).copied().unwrap_or([0, 0, 0]))
@@ -244,7 +254,7 @@ pub fn draw(
     // Each group (texture) becomes a mesh and a material.
     let mut track_materials: HashMap<(usize, u32, u8), Handle<StandardMaterial>> =
         HashMap::new();
-    for ((index, cell, mode, class), g) in groups {
+    for ((index, cell, mode, class, from_grid), g) in groups {
         if g.count == 0 {
             continue;
         }
@@ -273,6 +283,9 @@ pub fn draw(
             Visibility::Inherited,
             TrackCell(cell),
         ));
+        if from_grid {
+            e.insert(bevy::camera::visibility::RenderLayers::layer(TRACK_LAYER));
+        }
         if !g.colors.is_empty() && g.colors.len() == g.positions.len() {
             e.insert(CellColor {
                 cell,
@@ -812,10 +825,26 @@ pub fn draw(
     let (center, radius) = box_(world);
     summary.center = [center.x, center.y, center.z];
     summary.radius = radius;
+    let projection = PerspectiveProjection {
+        fov: 45.0f32.to_radians(),
+        // The original's near plane (`0x6c9f60` = 128 u), in E.
+        near: 128.0 / 4096.0,
+        far: radius * 50.0,
+        ..default()
+    };
     let camera = commands
         .spawn((
-            // With readable depth, for the hidden-sun test (`points_in_view`).
-            points_in_view::camera_that_if_leaves_read(),
+            // With readable depth, for the hidden-sun test (`points_in_view`). The last of the
+            // game's three cameras ([`LayerCamera`]): it clears neither the image nor the depth,
+            // which the track camera left, and draws the objects (layer 0) over the light glow.
+            Camera3d {
+                depth_load_op: bevy::camera::Camera3dDepthLoadOp::Load,
+                ..points_in_view::camera_that_if_leaves_read()
+            },
+            Camera {
+                clear_color: ClearColorConfig::None,
+                ..default()
+            },
             // The 3D render graph: without it the camera draws nothing.
             CameraRenderGraph::new(Core3d),
             // The UI (the HUD of `lm24-app`) is not drawn here but by [`UiCamera`], a child of this
@@ -828,17 +857,48 @@ pub fn draw(
             bevy::camera::CompositingSpace::Srgb,
             // Dithering does nothing without tonemapping, and the original has none.
             bevy::core_pipeline::tonemapping::DebandDither::Disabled,
-            Projection::Perspective(PerspectiveProjection {
-                fov: 45.0f32.to_radians(),
-                // The original's near plane (`0x6c9f60` = 128 u), in E.
-                near: 128.0 / 4096.0,
-                far: radius * 50.0,
-                ..default()
-            }),
+            Projection::Perspective(projection.clone()),
             Transform::from_translation(center + Vec3::new(radius * 1.4, radius * 1.1, radius * 1.4))
                 .looking_at(center, Vec3::Y),
         ))
         .id();
+    // The two cameras before the main one (the order of `RaceRender`): the track camera clears and
+    // draws the sky, the grid and the tyre marks; the glow camera adds `FUN_004150f0` on top.
+    // Children of the main camera, with its transform; [`layer_cameras_follow_main`] copies the rest.
+    for (order, layer, depth) in [
+        (
+            TRACK_CAMERA_ORDER,
+            TRACK_LAYER,
+            bevy::camera::Camera3dDepthLoadOp::Clear(0.0),
+        ),
+        (GLOW_CAMERA_ORDER, GLOW_LAYER, bevy::camera::Camera3dDepthLoadOp::Load),
+    ] {
+        commands.spawn((
+            LayerCamera,
+            ChildOf(camera),
+            Camera3d {
+                depth_load_op: depth,
+                ..points_in_view::camera_that_if_leaves_read()
+            },
+            CameraRenderGraph::new(Core3d),
+            Camera {
+                order,
+                // The track camera clears with `ClearColor`; the glow camera draws over it.
+                clear_color: if layer == TRACK_LAYER {
+                    ClearColorConfig::Default
+                } else {
+                    ClearColorConfig::None
+                },
+                ..default()
+            },
+            bevy::core_pipeline::tonemapping::Tonemapping::None,
+            bevy::camera::CompositingSpace::Srgb,
+            bevy::core_pipeline::tonemapping::DebandDither::Disabled,
+            Projection::Perspective(projection.clone()),
+            Transform::IDENTITY,
+            bevy::camera::visibility::RenderLayers::layer(layer),
+        ));
+    }
     commands.spawn((
         UiCamera,
         ChildOf(camera),
@@ -883,6 +943,95 @@ pub fn draw(
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UiCamera;
 
+/// Marker: the two 3D cameras that draw before the main one, its children: the track camera
+/// ([`TRACK_LAYER`]) and the light glow camera ([`GLOW_LAYER`]).
+///
+/// `RaceRender` draws the sky, the grid (`DrawTrackTiles`) and the tyre marks (`[0x6fd7cc]`, and
+/// `[0x6fd7d0]` with rain), then the light glow (`[0x6fd7c4]`, without a z-buffer) and only then
+/// the objects (`0x458ac0..`), which cover the glow with the depth of the track. In Bevy each phase
+/// is a camera: the three share the depth texture (the same target); only the track camera clears
+/// it.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, bevy::render::extract_component::ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
+pub struct LayerCamera;
+
+/// The filter for the game's 3D camera (the main one, the one that moves), without the
+/// [`LayerCamera`]s.
+pub type MainCamera = (With<Camera3d>, Without<LayerCamera>);
+
+/// The layer of what the original draws before the light glow: the sky, the sun disc, the track
+/// grid and the tyre marks.
+pub const TRACK_LAYER: usize = 1;
+
+/// The layer of the light glow on the ground (`FUN_004150f0`).
+pub const GLOW_LAYER: usize = 2;
+
+/// The order of the track camera: the first.
+pub const TRACK_CAMERA_ORDER: isize = -2;
+
+/// The order of the glow camera: between the track camera and the main one (0).
+pub const GLOW_CAMERA_ORDER: isize = -1;
+
+/// The [`LayerCamera`]s copy from the main camera (their parent) what the systems change on it: the
+/// projection, the pit window (`viewport`), whether it is active, the MSAA and the fog.
+pub fn layer_cameras_follow_main(
+    mut commands: Commands,
+    main: Query<(&Camera, &Projection, Option<&Msaa>, Option<&DistanceFog>), MainCamera>,
+    mut layers: Query<
+        (Entity, &ChildOf, &mut Camera, &mut Projection, Option<&Msaa>, Option<&DistanceFog>),
+        With<LayerCamera>,
+    >,
+) {
+    for (e, parent, mut c, mut p, m, fog) in &mut layers {
+        let Ok((cp, pp, mp, fp)) = main.get(parent.parent()) else {
+            continue;
+        };
+        if c.is_active != cp.is_active {
+            c.is_active = cp.is_active;
+        }
+        let key = |v: &Option<bevy::camera::Viewport>| v.as_ref().map(|v| (v.physical_position, v.physical_size));
+        if key(&c.viewport) != key(&cp.viewport) {
+            c.viewport = cp.viewport.clone();
+        }
+        if !same_projection(&p, pp) {
+            *p = pp.clone();
+        }
+        // The three share the depth only with the same MSAA (`prepare_core_3d_depth_textures`).
+        if let Some(mp) = mp.filter(|mp| m != Some(*mp)) {
+            commands.entity(e).try_insert(*mp);
+        }
+        match (fog, fp) {
+            (_, Some(f)) if !fog.is_some_and(|a| same_fog(a, f)) => {
+                commands.entity(e).try_insert(f.clone());
+            }
+            (Some(_), None) => {
+                commands.entity(e).try_remove::<DistanceFog>();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `FogFalloff` has no `PartialEq`: the game only uses the linear one (`time_bevy`).
+fn same_fog(a: &DistanceFog, b: &DistanceFog) -> bool {
+    a.color == b.color
+        && match (&a.falloff, &b.falloff) {
+            (FogFalloff::Linear { start: s1, end: e1 }, FogFalloff::Linear { start: s2, end: e2 }) => {
+                s1 == s2 && e1 == e2
+            }
+            _ => false,
+        }
+}
+
+fn same_projection(a: &Projection, b: &Projection) -> bool {
+    match (a, b) {
+        (Projection::Perspective(a), Projection::Perspective(b)) => {
+            a.fov == b.fov && a.near == b.near && a.far == b.far && a.aspect_ratio == b.aspect_ratio
+        }
+        _ => false,
+    }
+}
+
 /// Order of [`UiCamera`]: right after the 3D camera (0).
 pub const UI_CAMERA_ORDER: isize = 1;
 
@@ -924,7 +1073,7 @@ fn sky_piece_corners(band: Option<usize>, d: i32) -> Option<[[f32; 3]; 4]> {
 /// the eye without rotating with it, and `d` = `0x6fd41c` is the eye height in `u` (`y` in `E` ×
 /// 4096). When `d` changes the meshes are rebuilt.
 pub fn sky_follows_camera(
-    camera: Query<&Transform, (With<Camera3d>, Without<SkyScale>)>,
+    camera: Query<&Transform, (With<Camera3d>, Without<LayerCamera>, Without<SkyScale>)>,
     mut sky: Query<(
         &mut Transform,
         &mut SkyScale,
@@ -1056,6 +1205,8 @@ pub fn draw_sky(
             Transform::from_scale(Vec3::splat(k)),
             Visibility::Inherited,
             SkyScale { k, d: 0 },
+            // `DrawSky` runs before the grid and the light glow.
+            bevy::camera::visibility::RenderLayers::layer(TRACK_LAYER),
         ));
         match band {
             Some(b) => e.insert(SkyBand(b)),
@@ -1724,6 +1875,55 @@ mod sky_tests {
             color: [255; 3],
             transform: None,
         }
+    }
+
+    /// The layer cameras copy the main camera's viewport, activity, projection, MSAA and fog.
+    #[test]
+    fn layer_cameras_copy_the_main_one() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_systems(Update, layer_cameras_follow_main);
+        let vp = bevy::camera::Viewport {
+            physical_position: UVec2::new(6, 5),
+            physical_size: UVec2::new(625, 470),
+            ..default()
+        };
+        let main = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Camera { viewport: Some(vp.clone()), is_active: false, ..default() },
+                Projection::Perspective(PerspectiveProjection { fov: 0.7, ..default() }),
+                Msaa::Off,
+                DistanceFog {
+                    color: Color::BLACK,
+                    falloff: FogFalloff::Linear { start: 0.0, end: 9.0 },
+                    ..default()
+                },
+            ))
+            .id();
+        let layer = app
+            .world_mut()
+            .spawn((LayerCamera, ChildOf(main), Camera3d::default(), Camera::default()))
+            .id();
+        app.update();
+        let w = app.world_mut();
+        let c = w.get::<Camera>(layer).unwrap();
+        assert!(!c.is_active);
+        assert_eq!(c.viewport.as_ref().map(|v| v.physical_size), Some(vp.physical_size));
+        assert!(matches!(w.get::<Projection>(layer), Some(Projection::Perspective(p)) if p.fov == 0.7));
+        assert_eq!(w.get::<Msaa>(layer), Some(&Msaa::Off));
+        assert!(matches!(
+            w.get::<DistanceFog>(layer).map(|f| &f.falloff),
+            Some(FogFalloff::Linear { end, .. }) if *end == 9.0
+        ));
+        // Without fog on the main camera, it also leaves the layer.
+        w.entity_mut(main).remove::<DistanceFog>();
+        app.update();
+        assert!(app.world().get::<DistanceFog>(layer).is_none());
+        // The main camera filter does not catch the layer.
+        let w = app.world_mut();
+        assert_eq!(w.query_filtered::<Entity, MainCamera>().iter(w).collect::<Vec<_>>(), [main]);
     }
 
     /// A windowless Bevy `App`: 5 bands (plus the background when there is `sky`) that follow the

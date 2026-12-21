@@ -1906,6 +1906,8 @@ pub(crate) fn frame_system(
     mut pending_key: Local<bool>,
     mut steering_wheel: Option<ResMut<crate::steering_wheel::SteeringWheelOn>>,
 ) {
+    // The time of this part in the slow frame line (`fps_counter`).
+    let _stopwatch = crate::fps_counter::stopwatch(crate::fps_counter::Part::Race);
     let Some(race) = r.race.as_deref_mut() else {
         return;
     };

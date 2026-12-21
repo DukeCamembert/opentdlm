@@ -508,12 +508,13 @@ pub fn translated_text(menus: &Menus, item: &frontend::Item) -> String {
             None => translate_name(&text, " - ", language),
         },
         Label::LoadLeMans(_) => translate_name(&text, " - ", language),
-        // *HD Sky* (improvement): `"<name> <value>"` like the other lines, each part from its own
-        // table (*On*/*Off* comes from the original).
-        Label::Detail(frontend::HD_SKY) => format!(
+        // The improvements of screen 8 (*HD Sky*, *V-Sync*, *Frame Limit*): `"<name> <value>"` like
+        // the other lines, each part from its own table (*On*/*Off* comes from the original; the
+        // numbers stay).
+        Label::Detail(i) if frontend::DETAIL_IMPROVEMENTS.contains(&i) => format!(
             "{} {}",
-            translate(frontend::VIDEO_DETAIL_LABEL[frontend::HD_SKY].name, language),
-            translate(menus.options.detail.text(frontend::HD_SKY), language)
+            translate(frontend::VIDEO_DETAIL_LABEL[i].name, language),
+            translate(menus.options.detail.text(i), language)
         ),
         Label::Control(
             L::SensitivityX | L::SensitivityY | L::DeadZoneX | L::DeadZoneY,
@@ -4479,6 +4480,8 @@ pub fn log_systems(app: &mut App) {
                     .after(frontend_step)
                     .before(crate::loading::show),
                 crate::frame_binding::capture_after_end,
+                // The *V-Sync* and *Frame Limit* of screen 8 apply in the menus and in the race.
+                crate::apply_limiter,
             ),
         )
         .add_systems(
@@ -4495,7 +4498,6 @@ pub fn log_systems(app: &mut App) {
                 crate::identify_drawn_cars,
                 crate::diagnostics::log_drawing,
                 crate::session_keys,
-                crate::apply_limiter,
                 // The order matters: the systems that move the `View` run before `apply_camera`;
                 // otherwise `check_visibility` (`PostUpdate`) would cull the cars with the camera
                 // of the previous frame.
@@ -4516,13 +4518,16 @@ pub fn log_systems(app: &mut App) {
             Update,
             (
                 crate::drawing_bevy::apply_summary
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 (
                     crate::car_lights::car_lights
+                        .run_if(crate::drawing_bevy::new_image)
                         .after(crate::frame_binding::frame_system)
                         .after(crate::apply_camera),
                     // `FUN_004150f0`: the second pass of the lights (the glow, without z-buffer).
                     crate::car_lights::lights_glows
+                        .run_if(crate::drawing_bevy::new_image)
                         .after(crate::frame_binding::frame_system)
                         .after(crate::car_follows_simulation)
                         .after(crate::apply_camera),
@@ -4530,19 +4535,24 @@ pub fn log_systems(app: &mut App) {
                 // `DrawAmbientLayer` (`0x45b530`) and `SetFog*`: rain and fog.
                 (
                     crate::time_bevy::draw_rain
+                        .run_if(crate::drawing_bevy::new_image)
                         .after(crate::frame_binding::frame_system)
                         .after(crate::apply_camera),
                     crate::time_bevy::apply_fog
+                        .run_if(crate::drawing_bevy::new_image)
                         .after(crate::frame_binding::frame_system),
                 ),
                 // `FUN_00411020` and `FUN_00457810`: the headlights lighting the track.
                 crate::headlight_light::light_track
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 // `FUN_0044fa50`: the lit windows and signs follow the hour.
                 crate::track_light::light_the_lit_pass
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 // `FUN_00457560`: the lens flare of the headlights of the camera's car.
                 crate::lens_reflection::headlight_reflection
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system)
                     .after(crate::apply_camera),
                 // `FUN_0045aab0` and step 10 of `RaceRender`: the disc, the flare and the glare of
@@ -4552,9 +4562,11 @@ pub fn log_systems(app: &mut App) {
                     .after(crate::apply_camera),
                 // `FUN_004062d0`: the wheel particles (dust, smoke, spray) as squares.
                 crate::particles_bevy::draw_particles
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 // `FUN_00479c30`: the body mesh dented by damage.
                 crate::dents_bevy::dent_cars
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 // `FUN_004031c0`: the sparks of collisions between cars, one line each.
                 crate::sparks_bevy::draw_sparks
@@ -4568,15 +4580,18 @@ pub fn log_systems(app: &mut App) {
                 ),
                 // `FUN_00413c10`: the tyre marks on the ground.
                 crate::tire_marks_bevy::draw_marks
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 // `DrawObjectOverlay` (`0x4605c0`): the car shadow.
                 crate::car_shadow_bevy::draw_shadow
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system)
                     .after(crate::car_follows_simulation)
                     .after(crate::apply_camera),
                 // `FUN_0045e4e0` + `DrawModelBlend*`: the car shine ("Car Specular").
                 (
                     crate::car_glow::update_glow
+                        .run_if(crate::drawing_bevy::new_image)
                         // The shine meshes are also `DrawnCarOf`: this one has the last word.
                         .after(crate::drawing_bevy::apply_summary)
                         .after(crate::car_follows_simulation)
@@ -4584,12 +4599,26 @@ pub fn log_systems(app: &mut App) {
                 ),
                 // `FUN_00416240`: the chequered strip of the next gate (kinds 0 and 1).
                 crate::gate_strip::draw_strip
+                    .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 // `com_Play` (`sound.dll` `0x10001a20`): the 3-2-1, the laps and the radio.
                 crate::commentator::race_commentary
                     .after(crate::frame_binding::frame_system),
             )
-                .run_if(in_race_or_without_it),
+                .run_if(in_race_or_without_it)
+                .after(crate::drawing_bevy::mark_the_new_image),
+        )
+        // The drawing systems above with `new_image` only run when the race took a step (or the
+        // camera changed size); between steps they would write the same. Left out are the ones
+        // that count the window's frames: the sun (waiting for the graphics card's answer), the
+        // sparks (the previous frame's camera), the fireworks (they use the frame rng) and the
+        // sound.
+        .init_resource::<crate::drawing_bevy::NewImage>()
+        .add_systems(
+            Update,
+            crate::drawing_bevy::mark_the_new_image
+                .after(crate::frame_binding::frame_system)
+                .after(crate::apply_camera),
         )
         // `FUN_00416b20` + `FUN_00417460`: the sign flag in the top right corner. It also runs on
         // the record name screen, where it only clears the pieces of the last race frame (it is the
@@ -4604,10 +4633,15 @@ pub fn log_systems(app: &mut App) {
         .init_resource::<crate::race_hud_bevy::HudLines>()
         .add_systems(
             Update,
-            crate::race_hud_bevy::draw_race_hud
-                .after(crate::frame_binding::frame_system)
-                .after(crate::branch_binding::name_system)
-                .run_if(in_race_or_in_name),
+            (
+                crate::race_hud_bevy::draw_race_hud
+                    .after(crate::frame_binding::frame_system)
+                    .after(crate::branch_binding::name_system)
+                    .run_if(in_race_or_in_name),
+                // The previous HUD tree stays if the new one is equal (no condition: it only acts
+                // when the HUD made a new root).
+                crate::race_hud_bevy::swap_the_hud.after(crate::race_hud_bevy::draw_race_hud),
+            ),
         )
         // Behind the name screen, the player's car rotates over black (`FUN_0040dbb0`).
         .add_systems(
@@ -4657,6 +4691,7 @@ pub fn log_systems(app: &mut App) {
                 // Whoever creates entities every frame must run BEFORE the cleanup; otherwise those
                 // of the last frame would be left behind.
                 .after(crate::race_hud_bevy::draw_race_hud)
+                .after(crate::race_hud_bevy::swap_the_hud)
                 .after(crate::gate_strip::draw_strip)
                 .after(crate::sign_flag::draw_sign_flag)
                 .after(crate::car_lights::car_lights)
@@ -7185,7 +7220,10 @@ mod tests {
             e.counter_end = 295;
         }
         let mut outputs = 0;
-        for k in 0..600 {
+        // The race clock adds the real time of each Bevy update: how many updates the ~300 end
+        // steps need depends on the speed of the machine (the updates without a step are faster
+        // now, and up to ~1300 were needed). The loop leaves as soon as it reaches the menus.
+        for k in 0..6000 {
             {
                 let mut t = app.world_mut().resource_mut::<Time>();
                 t.advance_by(std::time::Duration::from_millis(34));

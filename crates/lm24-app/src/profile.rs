@@ -228,8 +228,9 @@ pub fn improvement_path(profile: &Path) -> PathBuf {
 
 /// The text of that file: one `key=value` per line (`music` = `cd`/`folder`/`app`, `cd_drive` =
 /// `auto` or a drive letter, `pause_music` = `yes`/`no`, `display` =
-/// `windowed`/`borderless`/`fullscreen`, `hd_sky` = `yes`/`no`, `car_detail_max` = `yes`/`no`), then
-/// the saved control maps.
+/// `windowed`/`borderless`/`fullscreen`, `hd_sky` = `yes`/`no`, `car_detail_max` = `yes`/`no`,
+/// `vsync` = `yes`/`no`, `fps_limit` = `0` for no limit or one of `frontend::FPS_LIMITS`), then the
+/// saved control maps.
 pub fn improvement_text(menus: &Menus) -> String {
     let music = match menus.options.sound.music_origin {
         frontend::MusicOrigin::AudioCd => "cd",
@@ -246,8 +247,10 @@ pub fn improvement_text(menus: &Menus) -> String {
     let display = display_mode_text(menus.options.display_mode);
     let hd_sky = if menus.options.detail.hd_sky { "yes" } else { "no" };
     let car_detail_max = if menus.options.detail.car_maximum { "yes" } else { "no" };
+    let vsync = if menus.options.detail.vsync { "yes" } else { "no" };
+    let limit = menus.options.detail.fps_limit().unwrap_or(0);
     format!(
-        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\ncar_detail_max={car_detail_max}\r\n{maps}"
+        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\ncar_detail_max={car_detail_max}\r\nvsync={vsync}\r\nfps_limit={limit}\r\n{maps}"
     )
 }
 
@@ -308,6 +311,14 @@ pub fn apply_improvements(menus: &mut Menus, text: &str) {
                 menus.options.detail.values[frontend::CAR_DETAIL] = frontend::CAR_MAXIMUM - 1;
             }
             Some(("car_detail_max", "no")) => menus.options.detail.car_maximum = false,
+            Some(("vsync", "yes")) => menus.options.detail.vsync = true,
+            Some(("vsync", "no")) => menus.options.detail.vsync = false,
+            Some(("fps_limit", v)) => {
+                let wanted = v.parse::<u32>().ok().filter(|n| *n > 0);
+                if let Some(i) = frontend::FPS_LIMITS.iter().position(|l| *l == wanted) {
+                    menus.options.detail.frame_limit = i as u8;
+                }
+            }
             Some(("cd_drive", l)) if is_one_drive_letter(l) => {
                 menus.options.sound.cd_reader = Some(l.to_ascii_uppercase())
             }
@@ -544,6 +555,23 @@ mod tests {
         assert!(improvement_text(&m).contains("car_detail_max=yes"));
         apply_improvements(&mut m, "car_detail_max=no\r\n");
         assert_eq!(m.options.detail.text(frontend::CAR_DETAIL), "High");
+    }
+
+    #[test]
+    fn vsync_and_the_limit_are_read_from_improvements_ini() {
+        let mut m = Menus::new();
+        assert!(!m.options.detail.vsync, "off by default (the original)");
+        assert_eq!(m.options.detail.fps_limit(), None, "no limit by default (the original)");
+        assert!(improvement_text(&m).contains("vsync=no\r\nfps_limit=0\r\n"));
+        apply_improvements(&mut m, "vsync=yes\r\nfps_limit=144\r\n");
+        assert!(m.options.detail.vsync);
+        assert_eq!(m.options.detail.fps_limit(), Some(144));
+        assert!(improvement_text(&m).contains("vsync=yes\r\nfps_limit=144\r\n"));
+        apply_improvements(&mut m, "fps_limit=97\r\n");
+        assert_eq!(m.options.detail.fps_limit(), Some(144), "a value not in the list is ignored");
+        apply_improvements(&mut m, "vsync=no\r\nfps_limit=0\r\n");
+        assert!(!m.options.detail.vsync);
+        assert_eq!(m.options.detail.fps_limit(), None);
     }
 
     #[test]

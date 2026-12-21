@@ -1,13 +1,15 @@
 //! How much a frame of the 24 Hours costs with a full grid (manual instrument). The whole app on
 //! the graphics card, without a window: the cameras draw to an image.
 //!
-//! `cargo test -p lm24-app measure_the_frame -- --ignored --nocapture`; with `--features
-//! bevy/trace,bevy/debug` it also prints the time of each system. `LM24_MEASURE_TIME=<seconds>`
-//! changes the time of day (the headlights are on at night).
+//! `cargo test -p lm24-app measure_24_hours_frame -- --ignored --nocapture`; with `--features
+//! bevy/trace,bevy/debug` it also prints the time of each system; with `LM24_MEASURE_PARALLEL=1`
+//! the drawing runs beside the game, as in the window. `LM24_MEASURE_TIME=<seconds>` changes the
+//! time of day (the headlights are on at night).
 
 use crate::race::FrontendGrid;
 use crate::menus::{Choice, Phase};
 use bevy::camera::RenderTarget;
+use bevy::ecs::message::MessageReader;
 use bevy::log::tracing_subscriber::{layer::Context, registry::LookupSpan, Layer};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -69,6 +71,124 @@ impl<S: bevy::log::tracing::Subscriber + for<'a> LookupSpan<'a>> Layer<S> for St
 #[derive(Resource)]
 struct Target(Handle<Image>);
 
+/// The meshes and materials that changed (added or modified) since the last reading.
+#[derive(Resource, Default)]
+struct Changes {
+    meshes: Vec<AssetId<Mesh>>,
+    new_meshes: u32,
+    materials: u32,
+    new_materials: u32,
+}
+
+fn count_changes(
+    mut meshes: MessageReader<AssetEvent<Mesh>>,
+    mut materials: MessageReader<AssetEvent<StandardMaterial>>,
+    mut m: ResMut<Changes>,
+) {
+    for ev in meshes.read() {
+        match ev {
+            AssetEvent::Added { .. } => m.new_meshes += 1,
+            AssetEvent::Modified { id } => m.meshes.push(*id),
+            _ => {}
+        }
+    }
+    for ev in materials.read() {
+        match ev {
+            AssetEvent::Added { .. } => m.new_materials += 1,
+            AssetEvent::Modified { .. } => m.materials += 1,
+            _ => {}
+        }
+    }
+}
+
+/// The kind of each object with a mesh, by the known markers (without `bevy/debug` the component
+/// names are empty), with `InheritedVisibility` and `ViewVisibility`.
+fn object_kinds(w: &mut World) -> Vec<(AssetId<Mesh>, String, bool, bool)> {
+    use lm24_render_bevy as r;
+    let mut q = w.query::<(
+        &Mesh3d,
+        &InheritedVisibility,
+        &ViewVisibility,
+        (
+            Has<r::TrackCell>,
+            Has<r::CellColor>,
+            Has<r::EdgePanel>,
+            Has<r::DrawnCar>,
+            Has<r::BodyCar>,
+            Has<r::RenderWheel>,
+            Has<r::SkyBand>,
+            Has<r::SkyBackground>,
+        ),
+        (
+            Has<crate::car_glow::CarGlow>,
+            Has<crate::car_lights::BevyCarLight>,
+            Has<crate::car_lights::BevyLightGlow>,
+            Has<crate::particles_bevy::BevyParticle>,
+            Has<crate::car_wheels::CarWheels>,
+            Has<ChildOf>,
+        ),
+    )>();
+    const NAMES_R: [&str; 8] = [
+        "TrackCell", "CellColor", "EdgePanel", "DrawnCar", "BodyCar", "RenderWheel", "SkyBand",
+        "SkyBackground",
+    ];
+    const NAMES_A: [&str; 6] =
+        ["CarGlow", "BevyCarLight", "BevyLightGlow", "BevyParticle", "CarWheels", "ChildOf"];
+    q.iter(w)
+        .map(|(m, i, v, (a0, a1, a2, a3, a4, a5, a6, a7), (b0, b1, b2, b3, b4, b5))| {
+            let marks = [a0, a1, a2, a3, a4, a5, a6, a7];
+            let others = [b0, b1, b2, b3, b4, b5];
+            let mut names: Vec<&str> =
+                NAMES_R.iter().zip(marks).filter(|x| x.1).map(|x| *x.0).collect();
+            names.extend(NAMES_A.iter().zip(others).filter(|x| x.1).map(|x| *x.0));
+            (m.0.id(), names.join("+"), i.get(), v.get())
+        })
+        .collect()
+}
+
+/// Who has the changed meshes: the kind of each entity that draws them.
+fn who_changed(w: &mut World, n: u32) {
+    let m = std::mem::take(&mut *w.resource_mut::<Changes>());
+    let ids: std::collections::HashSet<_> = m.meshes.iter().copied().collect();
+    let mut by_kind: HashMap<String, u32> = HashMap::new();
+    for (mesh, kind, _, _) in object_kinds(w) {
+        if ids.contains(&mesh) {
+            *by_kind.entry(kind).or_default() += 1;
+        }
+    }
+    let f = |v: u32| f64::from(v) / f64::from(n);
+    println!(
+        "   changed meshes {:.1}/frame (distinct {}), new {:.1}/frame; changed materials {:.1}/frame, new {:.1}/frame",
+        f(m.meshes.len() as u32),
+        ids.len(),
+        f(m.new_meshes),
+        f(m.materials),
+        f(m.new_materials)
+    );
+    let mut v: Vec<_> = by_kind.into_iter().collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1));
+    for (kind, k) in v.iter().take(12) {
+        println!("      {k:5} entities with a changed mesh: {kind}");
+    }
+}
+
+/// The objects with a mesh by kind: how many there are, how many are on (`InheritedVisibility`)
+/// and how many some camera saw in the last frame (`ViewVisibility`).
+fn objects_by_kind(w: &mut World) {
+    let mut by_kind: HashMap<String, [u32; 3]> = HashMap::new();
+    for (_, kind, on, seen) in object_kinds(w) {
+        let k = by_kind.entry(kind).or_default();
+        k[0] += 1;
+        k[1] += u32::from(on);
+        k[2] += u32::from(seen);
+    }
+    let mut v: Vec<_> = by_kind.into_iter().collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.1[0]));
+    for (kind, [n, o, s]) in v {
+        println!("   OBJECTS {n:5} (on {o:5}, seen {s:5}): {kind}");
+    }
+}
+
 fn cameras_to_image(mut q: Query<&mut RenderTarget, Added<Camera>>, target: Res<Target>) {
     for mut t in &mut q {
         *t = RenderTarget::Image(target.0.clone().into());
@@ -108,8 +228,7 @@ fn n24_hours_choice() -> Option<Choice> {
 fn n24_hours_app(time: TimeUpdateStrategy) -> Option<App> {
     let choice = n24_hours_choice()?;
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
+    let mut plugins = DefaultPlugins
             .set(WindowPlugin {
                 // A data-only window: without `WinitPlugin` nothing opens on screen.
                 primary_window: Some(Window {
@@ -124,9 +243,13 @@ fn n24_hours_app(time: TimeUpdateStrategy) -> Option<App> {
                 filter: "warn,bevy_ecs=info,bevy_render=info,bevy_render::mesh::allocator=error,bevy_app=info,bevy_core_pipeline=info".into(),
                 ..default()
             })
-            .disable::<bevy::winit::WinitPlugin>()
-            .disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>(),
-    );
+            .disable::<bevy::winit::WinitPlugin>();
+    // `LM24_MEASURE_PARALLEL=1`: the drawing runs beside the game, as in the window (the frame is
+    // then the slower of the two, not the sum).
+    if std::env::var("LM24_MEASURE_PARALLEL").ok().as_deref() != Some("1") {
+        plugins = plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
+    }
+    app.add_plugins(plugins);
     app.insert_resource(crate::Game {
         runtime: crate::Runtime::boot(),
         video: crate::ConfigVideo::from_original(),
@@ -155,7 +278,10 @@ fn n24_hours_app(time: TimeUpdateStrategy) -> Option<App> {
     crate::menus::log_systems(&mut app);
     crate::loading::log(&mut app);
     crate::race_intro::log(&mut app);
-    app.add_systems(PreUpdate, cameras_to_image).add_systems(Last, cameras_to_image);
+    app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+    app.add_systems(PreUpdate, cameras_to_image)
+        .add_systems(Last, (cameras_to_image, count_changes))
+        .init_resource::<Changes>();
     let img = Image::new_target_texture(2560, 1080, TextureFormat::Rgba8UnormSrgb, None);
     let h = app.world_mut().resource_mut::<Assets<Image>>().add(img);
     app.insert_resource(Target(h));
@@ -228,13 +354,34 @@ fn measure_24_hours_frame() {
     let Some(mut app) = n24_hours_app(this_step) else { return };
     let measure = |app: &mut App, name: &str, n: u32| {
         times().lock().unwrap().clear();
+        *app.world_mut().resource_mut::<Changes>() = Changes::default();
+        for x in &crate::race_hud_bevy::HUD_SWAPS {
+            x.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        let steps = |app: &App| app.world().get_resource::<crate::Race>().map_or(0, |r| r.0.clock.total_steps());
+        // The time of each frame and whether it had a race step (the ones without a step only draw).
+        let mut with_step: Vec<f64> = Vec::new();
+        let mut without_step: Vec<f64> = Vec::new();
+        let mut skipped = 0u32;
         let mut t: Vec<f64> = (0..n)
             .map(|_| {
+                let before = steps(app);
                 let t = Instant::now();
                 app.update();
-                t.elapsed().as_secs_f64() * 1e3
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                if steps(app) > before { &mut with_step } else { &mut without_step }.push(ms);
+                skipped += u32::from(!app.world().resource::<crate::drawing_bevy::NewImage>().0);
+                ms
             })
             .collect();
+        let mean_of = |v: &[f64]| if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 };
+        println!(
+            "MEASURE {name}: with a step {:.2} ms (x{}), without a step {:.2} ms (x{})",
+            mean_of(&with_step),
+            with_step.len(),
+            mean_of(&without_step),
+            without_step.len()
+        );
         t.sort_by(f64::total_cmp);
         let mean_value = t.iter().sum::<f64>() / f64::from(n);
         println!(
@@ -244,8 +391,26 @@ fn measure_24_hours_frame() {
         );
         let mut v: Vec<_> = times().lock().unwrap().drain().collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.1 .0));
-        for (name, (d, k)) in v.iter().take(45) {
+        for (name, (d, k)) in v.iter().take(90) {
             println!("   {:8.3} ms/fot  x{:<6.2} {name}", d.as_secs_f64() * 1e3 / f64::from(n), f64::from(*k) / f64::from(n));
+        }
+        who_changed(app.world_mut(), n);
+        let [kept, swapped] = crate::race_hud_bevy::HUD_SWAPS
+            .each_ref()
+            .map(|x| x.swap(0, std::sync::atomic::Ordering::Relaxed));
+        println!("   HUD: the previous tree stayed in {kept} frames, it was swapped in {swapped}");
+        println!("   the drawing systems that only change with the step skipped {skipped} frames of {n}");
+        // The time of each pass on the graphics card (`elapsed_gpu`) and on the processor, mean of
+        // the last frames.
+        let store = app.world().resource::<bevy::diagnostic::DiagnosticsStore>();
+        let mut passes: Vec<(String, f64)> = store
+            .iter()
+            .filter(|d| d.path().as_str().starts_with("render/"))
+            .filter_map(|d| Some((d.path().as_str().to_string(), d.average()?)))
+            .collect();
+        passes.sort_by(|a, b| a.0.cmp(&b.0));
+        for (p, v) in passes {
+            println!("   PASS {v:8.3} {p}");
         }
     };
     for _ in 0..400 {
@@ -268,4 +433,5 @@ fn measure_24_hours_frame() {
         app.update();
     }
     measure(&mut app, "20 s later", 300);
+    objects_by_kind(app.world_mut());
 }

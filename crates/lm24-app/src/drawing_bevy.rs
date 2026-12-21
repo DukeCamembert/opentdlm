@@ -562,6 +562,47 @@ pub fn apply_summary(
     }
 }
 
+/// Whether the image of this Bevy update can differ from the previous one.
+///
+/// The original runs `RaceFrame` (step + drawing) once per frame; here the clock of the `Race`
+/// takes steps at 30 Hz and Bevy draws more often. Between two steps the game state does not
+/// change, and the drawing systems that only read that state and the camera would write the same.
+/// `true` when there was a step, when the race started or ended (no `Race` or no `FrameDrawing`, so
+/// the systems clean up) and when the field of view or the aspect ratio of the camera changed (the
+/// window changed size).
+#[derive(Resource, Default)]
+pub struct NewImage(pub bool);
+
+/// Writes the [`NewImage`] of this update, right after the frame system.
+pub fn mark_the_new_image(
+    race: Option<Res<crate::Race>>,
+    drawing: Option<Res<FrameDrawing>>,
+    projections: Query<&Projection, lm24_render_bevy::MainCamera>,
+    mut new: ResMut<NewImage>,
+    mut before: Local<(Option<u64>, Vec<[f32; 2]>)>,
+) {
+    let steps = race.as_deref().map(|r| r.0.clock.total_steps());
+    // The value and not `Changed`: Bevy rewrites the projection when the camera target changes.
+    let views: Vec<[f32; 2]> = projections
+        .iter()
+        .map(|p| match p {
+            Projection::Perspective(p) => [p.fov, p.aspect_ratio],
+            _ => [0.0; 2],
+        })
+        .collect();
+    new.0 = steps.is_none()
+        || drawing.is_none()
+        || race.is_some_and(|r| r.is_added())
+        || steps != before.0
+        || views != before.1;
+    *before = (steps, views);
+}
+
+/// The run condition of the drawing systems that only change with the step (see [`NewImage`]).
+pub fn new_image(new: Res<NewImage>) -> bool {
+    new.0
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -786,6 +827,28 @@ pub(crate) mod tests {
                 ..Default::default()
             })));
         assert_eq!(n, 2);
+    }
+
+    /// The image is only new when the race took a step (or started, or ended).
+    #[test]
+    fn the_image_is_only_new_with_a_race_step() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<NewImage>()
+            .insert_resource(FrameDrawing::with_data(test_scene(), TrackData::default()))
+            .insert_resource(crate::Race(crate::simulation_binding::tests::race(1)))
+            .add_systems(Update, mark_the_new_image);
+        let new = |app: &mut App| {
+            app.update();
+            app.world().resource::<NewImage>().0
+        };
+        assert!(new(&mut app), "the race just arrived");
+        assert!(!new(&mut app), "no step");
+        app.world_mut().resource_mut::<crate::Race>().0.clock.advance(1.0 / 29.0);
+        assert!(new(&mut app), "with a step");
+        assert!(!new(&mut app), "no step");
+        app.world_mut().remove_resource::<crate::Race>();
+        assert!(new(&mut app), "no race: the systems clean up");
     }
 
     /// The LOD of each car picks the body mesh that is shown (one per strip) and goes to the

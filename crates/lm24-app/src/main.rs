@@ -1862,14 +1862,44 @@ fn identify_drawn_cars(
     );
 }
 
-/// The frame limiter (improvement): if the frame came faster than the target interval, it waits.
-fn apply_limiter(time: Res<Time>, game: Res<Game>) {
-    if let Some(target) = game.video.frame_interval() {
-        let dt = time.delta_secs();
-        if dt < target {
-            std::thread::sleep(std::time::Duration::from_secs_f32(target - dt));
+/// **The *V-Sync* and *Frame Limit* of screen 8** (improvement), in the menus and in the race.
+///
+/// - *V-Sync* changes the window's present mode (`AutoVsync`/`AutoNoVsync`) only when the option
+///   changes.
+/// - The limiter waits until the scheduled time of the next frame (`1/limit` after the previous
+///   one). If the frame is already late, the count restarts from now, without trying to catch up.
+/// - With no limit on screen 8, the one of the video configuration applies (today always none).
+pub(crate) fn apply_limiter(
+    menus: Option<Res<menus::AppMenus>>,
+    game: Option<Res<Game>>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+    mut next: Local<Option<std::time::Instant>>,
+) {
+    let detail = menus.as_deref().map(|m| m.0.menus.options.detail);
+    if let Some(d) = detail {
+        let mode = if d.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+        for mut w in &mut windows {
+            if w.present_mode != mode {
+                println!("video: V-Sync {}", if d.vsync { "on" } else { "off" });
+                w.present_mode = mode;
+            }
         }
     }
+    let limit = detail.and_then(|d| d.fps_limit()).or(game.and_then(|g| g.video.fps_limit));
+    let Some(fps) = limit.filter(|f| *f > 0) else {
+        *next = None;
+        return;
+    };
+    let interval = std::time::Duration::from_secs_f64(1.0 / f64::from(fps));
+    let now = std::time::Instant::now();
+    if let Some(target) = *next {
+        if target > now {
+            std::thread::sleep(target - now);
+            *next = Some(target + interval);
+            return;
+        }
+    }
+    *next = Some(now + interval);
 }
 
 // ---- Tests ----

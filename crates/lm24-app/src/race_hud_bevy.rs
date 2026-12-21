@@ -68,9 +68,124 @@ impl HudScreen {
     }
 }
 
-/// Marks the entities of the HUD (rebuilt in every frame).
+/// Marks the entities of the HUD (rebuilt in every frame; if they come out the same, the previous
+/// tree stays, see [`swap_the_hud`]).
 #[derive(Component)]
 pub struct HudPiece;
+
+/// The root made in this frame, until [`swap_the_hud`] compares it with the previous frame's.
+#[derive(Component)]
+pub struct NewHudRoot;
+
+/// The `ImageNode` of a piece: the color, the image, the atlas (only whether there is one), the
+/// flips, the rectangle, the mode and the box.
+type ImageView = (Color, AssetId<Image>, bool, bool, bool, Option<Rect>, NodeImageMode, VisualBox);
+
+/// The HUD roots of the previous frame.
+type OldHudRoots = (With<HudPiece>, Without<ChildOf>, Without<NewHudRoot>);
+
+/// What is seen of a HUD piece, to compare two trees: the depth, the `Node`, the image (field by
+/// field: `ImageNode` has no `PartialEq`), the background color, the add material (by content:
+/// each frame makes a new one) and the draw orders.
+#[derive(PartialEq)]
+struct PieceView {
+    depth: u32,
+    node: Node,
+    image: Option<ImageView>,
+    background: Option<Color>,
+    sum: Option<Option<(Vec4, Vec4, AssetId<Image>)>>,
+    z: Option<i32>,
+    z_global: Option<i32>,
+}
+
+type PieceParts<'a> = (
+    &'a Node,
+    Option<&'a ImageNode>,
+    Option<&'a BackgroundColor>,
+    Option<&'a MaterialNode<lm24_render_bevy::ui_add::SumInUi>>,
+    Option<&'a ZIndex>,
+    Option<&'a GlobalZIndex>,
+    Option<&'a Children>,
+);
+
+/// The tree from `root`, in the order of the children (the drawing order).
+fn tree_view(
+    root: Entity,
+    pieces: &Query<PieceParts>,
+    sums: Option<&Assets<lm24_render_bevy::ui_add::SumInUi>>,
+) -> Vec<PieceView> {
+    let mut v = Vec::new();
+    let mut stack = vec![(root, 0u32)];
+    while let Some((e, depth)) = stack.pop() {
+        let Ok((node, image, background, sum, z, zg, children)) = pieces.get(e) else {
+            continue;
+        };
+        v.push(PieceView {
+            depth,
+            node: node.clone(),
+            image: image.map(|i| {
+                (
+                    i.color,
+                    i.image.id(),
+                    i.texture_atlas.is_some(),
+                    i.flip_x,
+                    i.flip_y,
+                    i.rect,
+                    i.image_mode.clone(),
+                    i.visual_box,
+                )
+            }),
+            background: background.map(|b| b.0),
+            sum: sum.map(|m| sums.and_then(|a| a.get(&m.0)).map(|x| (x.color, x.rect, x.texture.id()))),
+            z: z.map(|z| z.0),
+            z_global: zg.map(|z| z.0),
+        });
+        if let Some(c) = children {
+            stack.extend(c.iter().rev().map(|c| (c, depth + 1)));
+        }
+    }
+    v
+}
+
+/// How many times [`swap_the_hud`] kept the previous tree (`[0]`) and how many times it swapped it
+/// (`[1]`), for the `frame_measure` instrument.
+pub static HUD_SWAPS: [std::sync::atomic::AtomicU32; 2] =
+    [std::sync::atomic::AtomicU32::new(0), std::sync::atomic::AtomicU32::new(0)];
+
+/// Only one HUD tree stays: if this frame's is the same as the previous one, the new one is
+/// despawned and the old one stays (Bevy does not redo the layout, the boxes or the materials); if
+/// it changed, the old one is despawned. Runs right after [`draw_race_hud`], which still runs in
+/// every frame.
+pub fn swap_the_hud(
+    mut commands: Commands,
+    new_roots: Query<Entity, With<NewHudRoot>>,
+    old_roots: Query<Entity, OldHudRoots>,
+    pieces: Query<PieceParts>,
+    sums: Option<Res<Assets<lm24_render_bevy::ui_add::SumInUi>>>,
+) {
+    let Some(new) = new_roots.iter().next() else {
+        return;
+    };
+    let old: Vec<Entity> = old_roots.iter().collect();
+    let same = match old.as_slice() {
+        [o] => {
+            let a = tree_view(*o, &pieces, sums.as_deref());
+            let b = tree_view(new, &pieces, sums.as_deref());
+            // A material that is not in the assets cannot be compared: rebuild.
+            a == b && !b.iter().any(|p| p.sum == Some(None))
+        }
+        _ => false,
+    };
+    HUD_SWAPS[usize::from(!same)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if same {
+        commands.entity(new).despawn();
+    } else {
+        for o in old {
+            commands.entity(o).despawn();
+        }
+        commands.entity(new).remove::<NewHudRoot>();
+    }
+}
 
 thread_local! {
     /// The root of this frame (see [`piece`]); set at the start of [`draw_race_hud`].
@@ -1291,7 +1406,6 @@ pub fn draw_race_hud(
     choice: Option<Res<crate::menus::Choice>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
-    old: Query<Entity, With<HudPiece>>,
     mut state: Local<HudState>,
     frontend: Option<Res<AppMenus>>,
     frame: Option<Res<crate::start::FrameState>>,
@@ -1305,18 +1419,18 @@ pub fn draw_race_hud(
     mut sums: Option<ResMut<Assets<lm24_render_bevy::ui_add::SumInUi>>>,
     screen: Option<Res<crate::engine_screens::ScreenState>>,
 ) {
+    // The time of this part in the slow frame line (`fps_counter`).
+    let _stopwatch = crate::fps_counter::stopwatch(crate::fps_counter::Part::Hud);
     let canvas = window
         .iter()
         .next()
         .map_or_else(|| HudScreen::from_window(640.0, 480.0), |w| HudScreen::from_window(w.width(), w.height()));
-    for e in &old {
-        commands.entity(e).try_despawn();
-    }
     // The root of the frame (the whole screen, at `(0, 0)`): the pieces are its children
-    // ([`piece`]).
+    // ([`piece`]). The previous frame's stay until [`swap_the_hud`] sees whether they changed.
     let root = commands
         .spawn((
             HudPiece,
+            NewHudRoot,
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -2704,6 +2818,42 @@ pub fn draw_race_hud(
 mod tests {
     use super::*;
     use crate::race_hud::record;
+
+    /// A HUD tree like the frame's: the root and two pieces, the 2nd at `x` pixels.
+    fn tree(w: &mut World, x: f32, new: bool) -> Entity {
+        let root = w.spawn((HudPiece, Node::default())).id();
+        if new {
+            w.entity_mut(root).insert(NewHudRoot);
+        }
+        w.spawn((HudPiece, ChildOf(root), Node::default(), BackgroundColor(Color::BLACK)));
+        w.spawn((
+            HudPiece,
+            ChildOf(root),
+            Node { left: Val::Px(x), ..default() },
+            ImageNode::default(),
+        ));
+        root
+    }
+
+    /// A tree equal to the previous one is despawned and the previous one stays; a different one
+    /// takes its place.
+    #[test]
+    fn a_hud_equal_to_the_previous_one_is_not_rebuilt() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_systems(Update, swap_the_hud);
+        let old = tree(app.world_mut(), 10.0, false);
+        let same = tree(app.world_mut(), 10.0, true);
+        app.update();
+        assert!(app.world().get_entity(old).is_ok());
+        assert!(app.world().get_entity(same).is_err());
+        let other = tree(app.world_mut(), 11.0, true);
+        app.update();
+        assert!(app.world().get_entity(old).is_err());
+        assert!(app.world().get_entity(other).is_ok());
+        assert!(app.world().get::<NewHudRoot>(other).is_none());
+        let n = app.world_mut().query_filtered::<(), With<HudPiece>>().iter(app.world()).count();
+        assert_eq!(n, 3);
+    }
 
     #[test]
     fn hud_not_if_stretches_in_a_wide_window() {

@@ -15,11 +15,16 @@ use crate::drawing_bevy::FrameDrawing;
 #[derive(Component)]
 pub struct BevySparks;
 
+/// The positions and colors of the vertices of a line mesh.
+type LineVertices = (Vec<[f32; 3]>, Vec<[f32; 4]>);
+
 /// The entity and mesh of the sparks, and the camera of the previous frame.
 #[derive(Default)]
 pub struct SparkState {
     entity: Option<(Entity, Handle<Mesh>)>,
     previous_camera: Option<GlobalTransform>,
+    /// The vertices that are in the mesh: if equal, the mesh is not rewritten.
+    in_mesh: Option<LineVertices>,
     logged: bool,
 }
 
@@ -69,6 +74,7 @@ pub fn draw_sparks(
             commands.entity(e).try_despawn();
         }
         state.previous_camera = None;
+        state.in_mesh = None;
         return;
     };
     let Ok(cam) = camera.single() else { return };
@@ -85,6 +91,11 @@ pub fn draw_sparks(
         state.logged = true;
         println!("sparks: drawing ({} in this frame)", pos.len() / 2);
     }
+    // The same mesh as the previous frame (no sparks, or no step and no new camera): it stays.
+    if state.entity.is_some() && state.in_mesh.as_ref().is_some_and(|(p, c)| *p == pos && *c == colors) {
+        return;
+    }
+    state.in_mesh = Some((pos.clone(), colors.clone()));
     let mut mesh = Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::default());
     let empty = pos.is_empty();
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);

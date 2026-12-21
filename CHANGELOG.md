@@ -3,6 +3,33 @@
 What changed in each release. The release workflow copies the section of the release's tag into
 the release notes. The same history is on the [wiki](https://github.com/DukeCamembert/opentdlm/wiki/Version-history).
 
+## v0.1.3 (unreleased)
+
+### Improvements over the original
+
+- **HD Sky.** New line in Options → Video Options → Video Detail Options (Off by default). It
+  makes the race use `sky4.dat` from the installation: the same sky at twice the resolution. The
+  original ships this file but never uses it. The viewer takes `LM24_HD_SKY=1`.
+- **Car Detail Max.** Car Detail gets a fourth value after High, on by default. With Max the cars
+  are always drawn with their finest model, with shadow and glow, at any distance. Low, Medium and
+  High behave as in the original (see below).
+
+### Fixes
+
+- **Car level of detail.** With Car Detail Low, Medium or High, each car switches between its four
+  models by distance from the camera, with the thresholds of that setting, as in the original. Far
+  cars lose their shadow, glow and part of their smoke.
+- **Car lighting.** The body light and the glow of each car are recomputed at the original's
+  pace, and the camera car is the one the camera follows (also in replays and in the demo).
+- **Car glow.** It follows the Car Specular option of the video menu, and it is drawn between the
+  track and the objects, as in the original.
+- **Car shadows.** The shadow keeps the original's corners and sun direction.
+- **24 Hours.** The rain starts from the weather of the first condition of the race instead of
+  always dry. The moment each opponent switches its headlights on and off is drawn as in the
+  original, from the race load and after a restart. The grid is released at the end of the
+  opening, without waiting for a key.
+- **Sound.** The Doppler effect of the track sounds follows the original more closely.
+
 ## v0.1.2 (2026-12-19)
 
 Hotfix.

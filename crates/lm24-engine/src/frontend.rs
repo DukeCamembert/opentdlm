@@ -5269,7 +5269,8 @@ pub const VIDEO_DETAIL_LABEL: [DetailOption; 10] = [
     },
     DetailOption {
         name: "Car Detail",
-        choices: &["Low", "Medium", "High"],
+        // "Max" is the improvement [`CAR_MAXIMUM`]; the other three are the original's.
+        choices: &["Low", "Medium", "High", "Max"],
     },
     DetailOption {
         name: "Skid Marks",
@@ -5331,6 +5332,16 @@ impl DisplayMode {
 /// The index of *Force 2MB Textures* in [`VIDEO_DETAIL_LABEL`].
 pub const FORCE_2MB: usize = 8;
 
+/// The index of *Car Detail* in [`VIDEO_DETAIL_LABEL`] (`+0x20e34` = `DAT_006eade8` in the `.exe`:
+/// picks the car LOD thresholds, `lm24_engine::car::thresholds_for_detail`).
+pub const CAR_DETAIL: usize = 5;
+
+/// **Improvement:** the *Max* value of *Car Detail* (the 4th, after *High*). With it the cars are
+/// always drawn at LOD 0 (the finest), whatever the distance. The original only has
+/// Low/Medium/High; *Max* is stored apart (the improvements ini) and the `lemans.ini` field stays
+/// *High*.
+pub const CAR_MAXIMUM: u8 = 3;
+
 /// **Improvement:** the index of *HD Sky* in [`VIDEO_DETAIL_LABEL`]. When on, the race reads the
 /// sky from `sky4.dat` (the same sky at twice the resolution) instead of `sky2.dat`. In the
 /// original it is `+0x20e28 = 2`, which only `LoadGraphicsDll` sets, with a track `n + 20` that the
@@ -5348,6 +5359,9 @@ pub struct VideoDetail {
     pub force_2mb: bool,
     /// *HD Sky* ([`HD_SKY`], improvement): the sky of `sky4.dat`. Off by default (the original).
     pub hd_sky: bool,
+    /// *Car Detail Max* ([`CAR_MAXIMUM`], improvement): cars always at LOD 0. Off by default (the
+    /// original); when on, `values[CAR_DETAIL]` stays *High*.
+    pub car_maximum: bool,
 }
 
 impl Default for VideoDetail {
@@ -5358,6 +5372,7 @@ impl Default for VideoDetail {
             values: [1, 1, 1, 1, 1, 2, 1, 1],
             force_2mb: true,
             hd_sky: false,
+            car_maximum: false,
         }
     }
 }
@@ -5368,6 +5383,7 @@ impl VideoDetail {
         match i {
             FORCE_2MB => self.force_2mb as u8,
             HD_SKY => self.hd_sky as u8,
+            CAR_DETAIL if self.car_maximum => CAR_MAXIMUM,
             _ => self.values.get(i).copied().unwrap_or(0),
         }
     }
@@ -5387,9 +5403,24 @@ impl VideoDetail {
         match i {
             FORCE_2MB => self.force_2mb = new != 0,
             HD_SKY => self.hd_sky = new != 0,
+            CAR_DETAIL => {
+                self.car_maximum = new == CAR_MAXIMUM;
+                self.values[i] = new.min(CAR_MAXIMUM - 1);
+            }
             _ => self.values[i] = new,
         }
         new != before
+    }
+
+    /// The largest value the field of option `i` (0..7) can have in `lemans.ini`: the original's
+    /// (without the *Max* of *Car Detail*, which is an improvement).
+    pub fn max_in_file(i: usize) -> u8 {
+        let n = VIDEO_DETAIL_LABEL.get(i).map_or(1, |op| op.choices.len()) as u8;
+        if i == CAR_DETAIL {
+            CAR_MAXIMUM - 1
+        } else {
+            n.saturating_sub(1)
+        }
     }
 
     /// The text of the chosen value of option `i`.
@@ -14753,7 +14784,7 @@ mod tests {
         assert_eq!(VIDEO_DETAIL_LABEL[HD_SKY].name, "HD Sky");
         assert_eq!(VIDEO_DETAIL_LABEL[0].name, "Bilinear");
         assert_eq!(VIDEO_DETAIL_LABEL[5].name, "Car Detail");
-        assert_eq!(VIDEO_DETAIL_LABEL[5].choices, &["Low", "Medium", "High"]);
+        assert_eq!(VIDEO_DETAIL_LABEL[5].choices, &["Low", "Medium", "High", "Max"]);
         assert_eq!(VIDEO_DETAIL_LABEL[7].name, "Track Light");
         assert_eq!(VIDEO_DETAIL_LABEL[7].choices, &["Single", "All"]);
         assert_eq!(VIDEO_DETAIL_LABEL[8].name, "Force 2MB Textures");
@@ -14761,8 +14792,16 @@ mod tests {
         m.go_to(VIDEO_DETAIL);
         m.mut_block().selected = 5;
         assert_eq!(m.options.detail.text(5), "High");
+        // After High comes Max (improvement), which leaves the original field at High.
         m.run_step(Input::Right);
+        assert_eq!(m.options.detail.text(5), "Max");
+        assert!(m.options.detail.car_maximum);
+        assert_eq!(m.options.detail.values[5], 2, "the lemans.ini field stays High");
+        m.run_step(Input::Right);
+        assert_eq!(m.options.detail.text(5), "Max", "stops at Max");
+        m.run_step(Input::Left);
         assert_eq!(m.options.detail.text(5), "High");
+        assert!(!m.options.detail.car_maximum);
         m.run_step(Input::Left);
         assert_eq!(m.options.detail.text(5), "Medium");
         m.run_step(Input::Left);

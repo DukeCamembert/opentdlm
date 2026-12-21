@@ -99,6 +99,7 @@ fn n24_hours_choice() -> Option<Choice> {
         race_options: crate::simulation::RaceOptions::default(),
         sky_index: Some(0),
         hd_sky: false,
+        car_detail: 2,
         grid: Some(grid),
     })
 }
@@ -145,7 +146,6 @@ fn n24_hours_app(time: TimeUpdateStrategy) -> Option<App> {
         el: 0.0,
         dist: 1.0,
         radius: 1.0,
-        car: None,
         free: false,
         pack: false,
         focal: None,

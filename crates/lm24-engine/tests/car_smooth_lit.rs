@@ -59,6 +59,7 @@ fn car(groups: Vec<ColorGroup>, normal: Vec<[i16; 3]>, c4c: Vec<u16>) -> Car {
         materials: Vec::new(),
         normal,
         wheels: Vec::new(),
+        all_strips: false,
     }
 }
 

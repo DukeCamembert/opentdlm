@@ -298,20 +298,69 @@ impl<'a> AppEffects<'a> {
 
     /// The opponents (`slot` = `k + 1`) in the visible list `0x6fd44c` of this frame, in the order
     /// of the table.
-    fn visible_opponents(&self) -> Vec<usize> {
-        let cam = self.view_camera();
-        let screen = self.view_screen();
-        let box_j = self.race.mesh_box.unwrap_or_default();
-        // The mask `0x6fd424` of the camera (`RaceRender` `0x458630..0x4586ad`).
+    /// The mask `0x6fd424` of the camera (`RaceRender` `0x458630..0x4586ad`: `DAT_004a7900[i]` =
+    /// `1 << i` of the regions whose boxes contain the eye).
+    fn camera_mask(&self, cam: &crate::frame::Camera) -> u32 {
         let pn = self.race.path.node_track.as_ref();
-        let mask = pn.map_or(0, |p| {
+        pn.map_or(0, |p| {
             p.regions.iter().take(32).enumerate().fold(0u32, |m, (i, cs)| {
                 let inside = cs.iter().any(|c| {
                     c.xmin <= cam.pos[0] && cam.pos[0] <= c.xmax && c.zmin <= cam.pos[2] && cam.pos[2] <= c.zmax
                 });
                 if inside { m | 1 << i } else { m }
             })
+        })
+    }
+
+    /// The LOD of each car in this frame (the `model+0xe0` of `PrepareObjectModel`, `0x45d620`):
+    /// only the cars that enter the visible list recompute it (`0x45d9eb`), with the 16 u guard and
+    /// the Car Detail thresholds ([`crate::object_visibility::lod_level`]); the others keep what
+    /// they had. With Max (improvement) they all stay at 0.
+    fn update_lod(&mut self) {
+        let n = 1 + self.race.ai.len();
+        let Some(thresholds) = self.drawing.lod_thresholds else {
+            self.drawing.set_lod_levels(vec![0; n]);
+            return;
+        };
+        let cam = self.view_camera();
+        let screen = self.view_screen();
+        let mask = self.camera_mask(&cam);
+        let box_j = self.race.mesh_box.unwrap_or_default();
+        let pn = self.race.path.node_track.as_ref();
+        let mut levels = self.drawing.lod_levels.clone();
+        levels.resize(n, 0);
+        let player = (!self.race.without_player()).then_some((0, &self.race.player.car, box_j));
+        let ai = self.race.ai.iter().enumerate().map(|(k, c)| {
+            (k + 1, &c.car, c.pieces.as_ref().map_or(box_j, |p| p.mesh_box))
         });
+        for (i, car, box_) in player.into_iter().chain(ai) {
+            if self.drawing.this_hidden(i) {
+                continue;
+            }
+            let in_list = crate::object_visibility::car_in_list(
+                &cam,
+                car.pos,
+                &car.orient,
+                box_,
+                &screen,
+                0,
+                pn.and_then(|p| p.cell_regions.from_object(car.pos[0] >> 6, car.pos[2] >> 6)),
+                mask,
+            );
+            if in_list {
+                levels[i] =
+                    crate::object_visibility::lod_level(&cam, car.pos, thresholds, levels[i]);
+            }
+        }
+        self.drawing.set_lod_levels(levels);
+    }
+
+    fn visible_opponents(&self) -> Vec<usize> {
+        let cam = self.view_camera();
+        let screen = self.view_screen();
+        let box_j = self.race.mesh_box.unwrap_or_default();
+        let pn = self.race.path.node_track.as_ref();
+        let mask = self.camera_mask(&cam);
         let mut list = Vec::new();
         for (k, c) in self.race.ai.iter().enumerate() {
             if self.drawing.this_hidden(k + 1) {
@@ -716,6 +765,10 @@ impl FrameEffects for AppEffects<'_> {
                     lr::apply_headlights(&mut r.visual, &f.cars);
                 }
                 let factor = self.drawing.clock.as_ref().map_or(1.0, |x| x.factor);
+                // The particle step reads the LOD of this frame: in the original `FUN_004062d0`
+                // runs after `PrepareObjectModel`.
+                self.update_lod();
+                let r = &mut *self.branches;
                 self.drawing
                     .turn_on_cars(&r.visual, &self.race.smoke, factor);
                 // `FUN_0047a3f0` -> `FUN_00482ed0`: the tyre marks ("Skid Marks" option on).
@@ -914,6 +967,7 @@ impl FrameEffects for AppEffects<'_> {
                 }
             });
         self.prepare_rain(&cam);
+        self.update_lod();
         self.drawing.draw_with(cam, &rel, pause);
         // The sound of the rain, asked for in each drawn frame with rain.
         if let (Some(c), Some(sound)) = (self.drawing.link.rain.as_ref(), self.sound.as_deref_mut()) {
@@ -1632,7 +1686,6 @@ fn update_view(
     }
     let p = c.player.world_position();
     let player = Vec3::new(p[0], p[1], p[2]);
-    view.car = Some(player);
     if !view.pack {
         view.focus = player;
         if !view.free {

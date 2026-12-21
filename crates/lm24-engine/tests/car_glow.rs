@@ -115,3 +115,28 @@ fn in_lmcar02_glow_covers_faces_and_lights_that_this_turned_to_top() {
         assert!(top > 2.0 * side, "above {top:.0} vs side {side:.0}");
     }
 }
+
+/// The 4 LOD strips of `LMCAR02` (`Car::all_strips`, Car Detail Low/Medium/High): the geometry
+/// holds the 1057 faces and each tells its strip (57/183/362/455 of `pre`; LOD 0 is
+/// `[602, 1057)`). Without them (Max), only the 455 of strip 0.
+#[test]
+fn the_4_lod_strips_of_lmcar02() {
+    if std::env::var("LM24_CAR_LOD").is_ok() {
+        eprintln!("[skip] LM24_CAR_LOD set");
+        return;
+    }
+    let Some(mut c) = lmcar02() else { return };
+    let only_0 = c.geometry();
+    assert_eq!(only_0.len(), 455);
+    assert!((0..only_0.len()).all(|k| c.face_strip(k) == 0));
+    c.all_strips = true;
+    let all = c.geometry();
+    assert_eq!(all.len(), 1057);
+    let mut per_strip = [0usize; 4];
+    for k in 0..all.len() {
+        per_strip[c.face_strip(k) as usize] += 1;
+    }
+    assert_eq!(per_strip, [455, 362, 183, 57]);
+    // Strip 0 of the 4 is the same geometry as strip 0 alone.
+    assert_eq!(all[602].triangle.positions, only_0[0].triangle.positions);
+}

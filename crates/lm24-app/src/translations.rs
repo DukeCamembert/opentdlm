@@ -190,7 +190,7 @@ impl Translations {
 
 /// The texts of the options added by the rewrite (improvements; the original does not have them),
 /// in the game's 6 languages.
-pub const IMPROVEMENT_TEXTS: [[&str; 6]; 17] = [
+pub const IMPROVEMENT_TEXTS: [[&str; 6]; 18] = [
     // The line of screen 3 with a wheel connected, on the model of *Define Controller*.
     [
         "Define Wheel",
@@ -273,6 +273,16 @@ pub const IMPROVEMENT_TEXTS: [[&str; 6]; 17] = [
     ],
     // The *HD Sky* line of screen 8; On/Off comes from the original tables.
     ["HD Sky", "Ciel HD", "HD-Himmel", "Cielo HD", "Cielo HD", "Céu HD"],
+    // The 4th value of Car Detail on screen 8. The original has the whole line in one string per
+    // value; this follows the shape of each language's "Car Detail High".
+    [
+        "Car Detail Max",
+        "Détails des Voitures Maxi",
+        "Wagendetails: Maximal",
+        "Nivel de detalle del coche - Máximo",
+        "Dettagli auto: Massimi",
+        "Detalhes do Carro Máximos",
+    ],
 ];
 
 /// The CD texts in the pause menu (`Lang.SetupLanguages` `0x464114..0x464374`).
@@ -574,6 +584,10 @@ mod tests {
             assert!(!l.contains("Channels") && !l.contains("Unlimited"), "{l}");
         }
         assert_eq!(line(5), "Canais - Ilimitados");
+        for i in 1..6u8 {
+            assert_ne!(t.translate("Car Detail Max", i), "Car Detail Max", "language {i}");
+        }
+        assert_eq!(t.translate("Car Detail Max", 5), "Detalhes do Carro Máximos");
         for i in 1..6u8 {
             let l = t.translate_composite("HD Sky - On", i);
             println!("{i}: {l}");

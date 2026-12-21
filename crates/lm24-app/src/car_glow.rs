@@ -7,6 +7,8 @@
 //!   ([`lm24_engine::car::environment_reflection`]).
 //! - The pass draws the glossy faces again with the glow texture, added to the screen, with the
 //!   alpha of the daylight.
+//! - Only with `model+0xe0 == 0` (the closest LOD, `0x458f2e`): the mesh is the one of strip 0 and
+//!   is hidden on cars at another level (`FrameDrawing::lod_level`).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
@@ -44,7 +46,12 @@ pub fn material_color_in_engine(car: &Car, k: i32) -> [u8; 3] {
 /// The glow faces of the LOD 0 range, already as triangles (3 corners each).
 pub fn glow_corners(car: &Car) -> Vec<GlowCorner> {
     let mut out = Vec::new();
-    for f in car.geometry() {
+    // With the 4 strips in the geometry, only the LOD 0 one: `RaceRender` only calls
+    // `DrawModelBlend*` with `model+0xe0 == 0` (`0x458f2e`).
+    for (k, f) in car.geometry().into_iter().enumerate() {
+        if car.face_strip(k) != 0 {
+            continue;
+        }
         if (1u32 << (f.code & 0x1f)) & GLOW_MASK == 0 {
             continue;
         }
@@ -264,7 +271,9 @@ pub fn update_glow(
         // `b.0` is the mesh; `n` the car in the race (`0` = the player).
         let i = b.0;
         let n = glow.indices.get(i).copied().unwrap_or(i);
-        let on = on && drawing.as_deref().is_none_or(|d| !d.not_if_draws(n));
+        // Only at LOD 0 (`0x458f2e`: `DrawModelBlend*` asks for `model+0xe0 == 0`).
+        let on = on
+            && drawing.as_deref().is_none_or(|d| !d.not_if_draws(n) && d.lod_level(n) == 0);
         let target = if on { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != target {
             *vis = target;

@@ -262,9 +262,11 @@ pub fn draw_shadow(
         .as_deref()
         .map_or([0; 3], FrameDrawing::sun_direction);
     let mut all = corners_of_all(&race.0, sun, WhichCorners::Shadow);
-    // `RaceRender` only draws the shadow of the cars in the visible list (`0x458d81`).
+    // `RaceRender` only draws the shadow of the cars in the visible list (`0x458d81`), and
+    // `DrawObjectOverlay` only with `model+0xe0 == 0` (the finest LOD).
     if let Some(d) = drawing.as_deref() {
-        for (_, s) in all.iter_mut().enumerate().filter(|(k, _)| d.not_if_draws(*k)) {
+        let without_shadow = |k: usize| d.not_if_draws(k) || d.lod_level(k) != 0;
+        for (_, s) in all.iter_mut().enumerate().filter(|(k, _)| without_shadow(*k)) {
             *s = None;
         }
     }

@@ -91,6 +91,13 @@ pub struct FrameDrawing {
     pub rain_center: Option<[i32; 2]>,
     /// The sun glare on the image (`0x6c9b70`), advanced once per game frame.
     pub dazzle: crate::sun::Dazzle,
+    /// The LOD of each car (`model+0xe0`; `0` = the player, `k` = opponent `k − 1`): starts at 0
+    /// (the model object is born zeroed) and `PrepareObjectModel` changes it on the cars of the
+    /// visible list ([`crate::object_visibility::lod_level`]). See [`Self::lod_level`].
+    pub lod_levels: Vec<u32>,
+    /// The Car Detail thresholds of screen 8 (`lm24_engine::car::thresholds_for_detail`); `None` =
+    /// Max (improvement): the cars always stay at LOD 0.
+    pub lod_thresholds: Option<[f32; 3]>,
 }
 
 /// A headlight of a car: what the drawing needs from `VisualCar`.
@@ -145,7 +152,10 @@ impl FrameDrawing {
     }
 
     /// Connects the visual state of the cars to the drawing: list of particles and headlights per
-    /// car.
+    /// car. The step through the particle entries comes from the car LOD ([`Self::lod_level`]):
+    /// `+0xe0 + 2`, plus 1 off the camera car, and with 5 the car draws no particles
+    /// (`FUN_004062d0` `0x4063be..0x4063de`; `lm24_data::race_drawing::effect_step`). The camera car
+    /// is `0` (the player), as the `is_camera` of the visible list.
     pub fn turn_on_cars(
         &mut self,
         cars: &[Option<crate::branches::VisualCar>],
@@ -154,19 +164,24 @@ impl FrameDrawing {
     ) {
         let clock = self.frame as i32;
         self.sparks = smoke.sparks.lines();
+        let levels = &self.lod_levels;
         self.smoke = cars
             .iter()
-            .map(|c| {
-                c.as_ref().map_or_else(Vec::new, |c| {
-                    lm24_engine::particles::drawings(
+            .enumerate()
+            .map(|(n, c)| {
+                let level = levels.get(n).copied().unwrap_or(0) as i32;
+                let step = lm24_data::race_drawing::effect_step(level, n == 0);
+                match (c.as_ref(), step) {
+                    (Some(c), Some(step)) => lm24_engine::particles::drawings(
                         &c.smoke,
                         &smoke.clouds,
                         &smoke.spray,
-                        1,
+                        step,
                         clock,
                         day_factor,
-                    )
-                })
+                    ),
+                    _ => Vec::new(),
+                }
             })
             .collect();
         self.headlights = cars
@@ -219,7 +234,23 @@ impl FrameDrawing {
             covered: Vec::new(),
             rain_center: None,
             dazzle: Default::default(),
+            lod_levels: Vec::new(),
+            lod_thresholds: Some(lm24_engine::car::LOD_THRESHOLDS),
         }
+    }
+
+    /// The LOD of car `n` (`0` = the player): `0` = the finest mesh, with shadow and glow.
+    pub fn lod_level(&self, n: usize) -> u32 {
+        self.lod_levels.get(n).copied().unwrap_or(0)
+    }
+
+    /// Stores the LOD levels (one per car) and puts them in the `model+0xe0` of the visible list
+    /// (the object loop of `RaceRender` reads it for the shadow, the overlay and the sprites).
+    pub fn set_lod_levels(&mut self, levels: Vec<u32>) {
+        for (o, car) in self.link.visible.iter_mut().zip(&self.link.object_car) {
+            o.model_e0 = car.and_then(|c| levels.get(c)).copied().unwrap_or(0);
+        }
+        self.lod_levels = levels;
     }
 
     /// The colour and distance of the fog of this frame ([`crate::branch_binding::frame_fog`]).
@@ -394,7 +425,10 @@ pub fn apply_summary(
     drawing: Option<Res<FrameDrawing>>,
     clear: Option<ResMut<ClearColor>>,
     mut panels: Query<&mut Visibility, (With<EdgePanel>, Without<DrawnCarOf>)>,
-    mut cars: Query<(&DrawnCarOf, &mut Visibility), Without<EdgePanel>>,
+    mut cars: Query<
+        (&DrawnCarOf, Option<&lm24_render_bevy::BodyStrip>, &mut Visibility),
+        Without<EdgePanel>,
+    >,
     mut cells: Query<
         (&TrackCell, &mut Visibility),
         (Without<EdgePanel>, Without<DrawnCarOf>),
@@ -451,8 +485,11 @@ pub fn apply_summary(
             });
         }
     }
-    for (from, mut x) in &mut cars {
-        x.set_if_neq(if r.visible_cars.contains(&from.0) && !d.not_if_draws(from.0) {
+    for (from, strip, mut x) in &mut cars {
+        // Of the 4 body meshes, only the one of the car's LOD strip (`DrawModelMeshDirect`
+        // `0x449a70`).
+        let in_strip = strip.is_none_or(|f| f.0 == d.lod_level(from.0));
+        x.set_if_neq(if in_strip && r.visible_cars.contains(&from.0) && !d.not_if_draws(from.0) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -675,6 +712,47 @@ pub(crate) mod tests {
                 ..Default::default()
             })));
         assert_eq!(n, 2);
+    }
+
+    /// The LOD of each car picks the body mesh that is shown (one per strip) and goes to the
+    /// `model+0xe0` of the visible list; pieces without a strip (wheels, glow) do not depend on it.
+    #[test]
+    fn the_car_lod_shows_only_the_mesh_of_its_strip() {
+        use lm24_render_bevy::BodyStrip;
+        let mut f = FrameDrawing::with_data(test_scene(), TrackData::default());
+        f.execute_with(cam(), &ClockOutput::default(), None);
+        assert_eq!(f.lod_level(0), 0, "the model object is born zeroed");
+        f.set_lod_levels(vec![2, 0]);
+        assert_eq!(f.link.visible[0].model_e0, 2);
+        assert_eq!(f.lod_level(1), 0);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(f)
+            .add_systems(Update, apply_summary);
+        let strips: Vec<Entity> = (0..4)
+            .map(|k| {
+                app.world_mut()
+                    .spawn((DrawnCarOf(0), BodyStrip(k), Visibility::Hidden))
+                    .id()
+            })
+            .collect();
+        let wheel = app
+            .world_mut()
+            .spawn((DrawnCarOf(0), Visibility::Hidden))
+            .id();
+        app.update();
+        let w = app.world();
+        let vis = |e| w.get::<Visibility>(e).copied();
+        assert_eq!(
+            strips.iter().map(|&e| vis(e)).collect::<Vec<_>>(),
+            [
+                Some(Visibility::Hidden),
+                Some(Visibility::Hidden),
+                Some(Visibility::Inherited),
+                Some(Visibility::Hidden)
+            ]
+        );
+        assert_eq!(vis(wheel), Some(Visibility::Inherited));
     }
 
     #[test]

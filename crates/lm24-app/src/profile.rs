@@ -119,7 +119,7 @@ pub fn apply_ini(menus: &mut Menus, ini: &LemansIni) {
     }
     o.mode = (ini.mode as usize).min(frontend::MODE_MAXIMUM - 1);
     for (i, &field) in DETAIL_FIELD.iter().enumerate() {
-        let maximum = frontend::VIDEO_DETAIL_LABEL[i].choices.len() as u32 - 1;
+        let maximum = u32::from(frontend::VideoDetail::max_in_file(i));
         o.detail.values[i] = ini.options[field].min(maximum) as u8;
     }
     o.detail.force_2mb = ini.flag != 0;
@@ -228,7 +228,8 @@ pub fn improvement_path(profile: &Path) -> PathBuf {
 
 /// The text of that file: one `key=value` per line (`music` = `cd`/`folder`/`app`, `cd_drive` =
 /// `auto` or a drive letter, `pause_music` = `yes`/`no`, `display` =
-/// `windowed`/`borderless`/`fullscreen`, `hd_sky` = `yes`/`no`), then the saved control maps.
+/// `windowed`/`borderless`/`fullscreen`, `hd_sky` = `yes`/`no`, `car_detail_max` = `yes`/`no`), then
+/// the saved control maps.
 pub fn improvement_text(menus: &Menus) -> String {
     let music = match menus.options.sound.music_origin {
         frontend::MusicOrigin::AudioCd => "cd",
@@ -244,8 +245,9 @@ pub fn improvement_text(menus: &Menus) -> String {
     let maps = crate::saved_controls::text(&menus.options).replace('\n', "\r\n");
     let display = display_mode_text(menus.options.display_mode);
     let hd_sky = if menus.options.detail.hd_sky { "yes" } else { "no" };
+    let car_detail_max = if menus.options.detail.car_maximum { "yes" } else { "no" };
     format!(
-        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\n{maps}"
+        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\ncar_detail_max={car_detail_max}\r\n{maps}"
     )
 }
 
@@ -300,6 +302,12 @@ pub fn apply_improvements(menus: &mut Menus, text: &str) {
             Some(("pause_music", "no")) => menus.options.sound.music_pause = false,
             Some(("hd_sky", "yes")) => menus.options.detail.hd_sky = true,
             Some(("hd_sky", "no")) => menus.options.detail.hd_sky = false,
+            // Car Detail Max (improvement): the original field stays High.
+            Some(("car_detail_max", "yes")) => {
+                menus.options.detail.car_maximum = true;
+                menus.options.detail.values[frontend::CAR_DETAIL] = frontend::CAR_MAXIMUM - 1;
+            }
+            Some(("car_detail_max", "no")) => menus.options.detail.car_maximum = false,
             Some(("cd_drive", l)) if is_one_drive_letter(l) => {
                 menus.options.sound.cd_reader = Some(l.to_ascii_uppercase())
             }
@@ -518,6 +526,19 @@ mod tests {
         apply_improvements(&mut m, "cd_drive=auto\r\n");
         assert_eq!(m.options.sound.cd_reader, None);
         assert!(improvement_text(&m).contains("cd_drive=auto"));
+    }
+
+    #[test]
+    fn car_detail_max_is_read_from_improvements_ini() {
+        let mut m = Menus::new();
+        assert!(!m.options.detail.car_maximum, "off by default (the original)");
+        m.options.detail.values[frontend::CAR_DETAIL] = 0;
+        apply_improvements(&mut m, "car_detail_max=yes\r\n");
+        assert_eq!(m.options.detail.text(frontend::CAR_DETAIL), "Max");
+        assert_eq!(m.options.detail.values[frontend::CAR_DETAIL], 2, "lemans.ini stays High");
+        assert!(improvement_text(&m).contains("car_detail_max=yes"));
+        apply_improvements(&mut m, "car_detail_max=no\r\n");
+        assert_eq!(m.options.detail.text(frontend::CAR_DETAIL), "High");
     }
 
     #[test]

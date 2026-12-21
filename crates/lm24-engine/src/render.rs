@@ -1934,6 +1934,7 @@ mod tests {
             materials,
             normal: Vec::new(),
             wheels,
+            all_strips: false,
         }
     }
 
@@ -2006,6 +2007,7 @@ mod tests {
             materials: Vec::new(),
             normal: Vec::new(),
             wheels: Vec::new(),
+            all_strips: false,
         }
     }
 

@@ -65,11 +65,7 @@ pub fn car_in_list(
     }
     let lines = crate::branches::background_axes(&camera.axes);
     let p = pos.map(|v| v >> 6);
-    let d = [0, 1, 2].map(|i| p[i].wrapping_sub(camera.pos[i]) as f32);
-    let off = [0, 3, 6].map(|r| {
-        let l = |k: usize| f32::from(lines[r + k]) / 4096.0;
-        (l(2) * d[2] + l(1) * d[1] + l(0) * d[0]) as i32
-    });
+    let off = in_camera(camera, pos);
     let m = crate::frame::mat_mul_q12(&lines, orient);
     let d4 = box_codes(box_.map(i32::from), &m, off, screen);
     object_enters_in_list(
@@ -81,6 +77,44 @@ pub fn car_in_list(
         count,
     )
     .is_some()
+}
+
+/// The object centre (`pos` in Q6, the physics unit) in the camera frame (`camera.pos` in `u`):
+/// the three products of `0x45d72b`/`0x45d75a`/`0x45d78c` in `PrepareObjectModel` (`0x45d620`);
+/// `z` is `DAT_006fd790`, the depth.
+pub fn in_camera(camera: &crate::frame::Camera, pos: [i32; 3]) -> [i32; 3] {
+    let lines = crate::branches::background_axes(&camera.axes);
+    let p = pos.map(|v| v >> 6);
+    let d = [0, 1, 2].map(|i| p[i].wrapping_sub(camera.pos[i]) as f32);
+    [0, 3, 6].map(|r| {
+        let l = |k: usize| f32::from(lines[r + k]) / 4096.0;
+        (l(2) * d[2] + l(1) * d[1] + l(0) * d[0]) as i32
+    })
+}
+
+/// The object LOD (`model+0xe0`), as `PrepareObjectModel` (`0x45d620`) writes it in an object that
+/// entered the visible list (with `+0xd4 & 0x40` it skips everything, `0x45d9eb`):
+///
+/// - outside the guard — `|camera − object| > 0x10000` in `x` (`0x45da3c`) or in `z` (`0x45da50`),
+///   world axes — it keeps `previous`;
+/// - otherwise the depth (`DAT_006fd790`, negative → 0, `0x45d9fd`) goes through the Car Detail
+///   thresholds ([`lm24_engine::car::level_per_distance_with`], `0x45da84..0x45dae8`).
+///
+/// `pos` in Q6 (the physics one), `camera.pos` in `u`.
+pub fn lod_level(
+    camera: &crate::frame::Camera,
+    pos: [i32; 3],
+    thresholds: [f32; 3],
+    previous: u32,
+) -> u32 {
+    let p = pos.map(|v| v >> 6);
+    let guard = lm24_engine::car::LOD_GUARD as i32;
+    let outside = |i: usize| camera.pos[i].wrapping_sub(p[i]).wrapping_abs() > guard;
+    if outside(0) || outside(2) {
+        return previous;
+    }
+    let z = in_camera(camera, pos)[2].max(0);
+    lm24_engine::car::level_per_distance_with(z as f32, thresholds)
 }
 
 /// Does `DrawTrackTile` (`0x460fc0`) reach the flash draw (`0x4619c7`) in this cell?
@@ -302,6 +336,35 @@ mod tests {
         assert!(!inside(9000, -3000), "beside");
         assert!(!inside(0, -0x10001), "too far");
         assert!(!car_in_list(&cam, [0, 0, -3000 << 6], &ID, box_, &screen, 32, None, 0), "full list");
+    }
+
+    /// The LOD from the depth, with the Car Detail thresholds, and the `0x10000` guard in `x`/`z`
+    /// that keeps the previous level (`0x45da3c`/`0x45da50`).
+    #[test]
+    fn the_lod_comes_from_the_depth_and_the_guard_keeps_the_previous() {
+        use lm24_engine::car::{thresholds_for_detail, LOD_HIGH_PRESET};
+        // The camera looks at −Z: the depth of a car at `z = −d` is `d`.
+        let cam = crate::frame::Camera {
+            axes: ID,
+            ..Default::default()
+        };
+        let at = |z: i32| [0, 0, z << 6];
+        assert_eq!(in_camera(&cam, at(-3000))[2], 3000);
+        let high = LOD_HIGH_PRESET;
+        assert_eq!(lod_level(&cam, at(-8999), high, 3), 0);
+        assert_eq!(lod_level(&cam, at(-9000), high, 3), 1);
+        assert_eq!(lod_level(&cam, at(-12000), high, 3), 2);
+        assert_eq!(lod_level(&cam, at(-15000), high, 0), 3);
+        // The other Car Detail values only change the thresholds.
+        assert_eq!(lod_level(&cam, at(-9000), thresholds_for_detail(0), 0), 2);
+        assert_eq!(lod_level(&cam, at(-9000), thresholds_for_detail(1), 0), 2);
+        // Behind the camera the depth is 0 (`0x45d9fd`).
+        assert_eq!(lod_level(&cam, at(5000), high, 2), 0);
+        // Outside the guard (16 u in x or z) the previous level stays; at exactly 16 u it still
+        // computes.
+        assert_eq!(lod_level(&cam, at(-0x10001), high, 1), 1);
+        assert_eq!(lod_level(&cam, [0x10001 << 6, 0, -100 << 6], high, 2), 2);
+        assert_eq!(lod_level(&cam, at(-0x10000), high, 1), 3);
     }
 
     fn wall(l: i32) -> lm24_data::trk::CellMesh {

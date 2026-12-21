@@ -13,7 +13,6 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
 
 use lm24_data::car_sim::{CarState, POS_SHIFT};
 use lm24_data::lmcars::{parse_lmcar, scan_car_sections, CarError, CarSectionKind};
@@ -48,16 +47,29 @@ pub const OFF_HEADER: usize = 0x30;
 // LOD by distance: the thresholds of `PrepareObjectModel` (`0x45d620`), which writes the level to
 // `object + 0xe0`.
 
-/// The 3 LOD distance thresholds in the 3 presets of `lemans.exe`, in Q12 ticks (`4096` = 1 unit),
-/// written by `FUN_004235d0`. The race uses the low preset.
+/// The 3 LOD distance thresholds in the 3 presets of `lemans.exe`, in Q12 ticks (`4096` = 1 unit).
+/// `FUN_004235d0`, called by `RaceLoadTrackAndCars` (`0x42339b`) at race start, picks the preset
+/// from `DAT_006eade8`: `0` low, `1` medium, other high. `DAT_006eade8` is the Car Detail option of
+/// screen 8 (field `+0x20e34` of the structure `0x6c9fb4` handed to `frontend.dll`); the menu
+/// default (`FUN_10019140`) is High. See [`thresholds_for_detail`].
 pub const LOD_LOW_PRESET: [f32; 3] = [4000.0, 7000.0, 10000.0]; // 0x0FA0 / 0x1B58 / 0x2710
-/// The medium preset (`DAT_006eade8 == 1`); nothing selects it.
+/// The medium preset (Car Detail Medium, `DAT_006eade8 == 1`).
 pub const LOD_MEAN_PRESET: [f32; 3] = [6000.0, 9000.0, 12000.0]; // 0x1770 / 0x2328 / 0x2EE0
-/// The high preset (`DAT_006eade8` ≠ 0 and ≠ 1); only valid before the first race.
+/// The high preset (Car Detail High, `DAT_006eade8` ≠ 0 and ≠ 1); also the one of `FUN_00462cd0`
+/// before the first race.
 pub const LOD_HIGH_PRESET: [f32; 3] = [9000.0, 12000.0, 15000.0]; // 0x2328 / 0x2EE0 / 0x3A98
 
-/// The thresholds used in the race: [`LOD_LOW_PRESET`].
-pub const LOD_THRESHOLDS: [f32; 3] = LOD_LOW_PRESET;
+/// The thresholds with the default Car Detail (High, `FUN_10019140`): [`LOD_HIGH_PRESET`].
+pub const LOD_THRESHOLDS: [f32; 3] = LOD_HIGH_PRESET;
+
+/// The thresholds of Car Detail `detail` (`0` Low, `1` Medium, other High), as `FUN_004235d0`.
+pub fn thresholds_for_detail(detail: u8) -> [f32; 3] {
+    match detail {
+        0 => LOD_LOW_PRESET,
+        1 => LOD_MEAN_PRESET,
+        _ => LOD_HIGH_PRESET,
+    }
+}
 
 /// Distance guard: the level is only recomputed if the object is within `0x10000` ticks (16 units)
 /// of the camera in x and in z (world axes).
@@ -93,41 +105,15 @@ pub fn level_per_distance_with(depth: f32, thresholds: [f32; 3]) -> u32 {
     }
 }
 
-/// Distance guard: `PrepareObjectModel` only recomputes the level if the x and z differences are
-/// `<= 0x10000` ticks ([`LOD_GUARD`]), at `0x45da3c` and `0x45da50`.
-pub fn lod_and_recomputed(world_dx: f32, world_dz: f32) -> bool {
-    world_dx.abs() <= LOD_GUARD && world_dz.abs() <= LOD_GUARD
-}
-
-/// The level decided by distance, kept for the drawing; `None` = not set. `lm24-app` writes it per
-/// frame and [`Car::geometry`] reads it.
-static LEVEL_PER_DISTANCE: AtomicI32 = AtomicI32::new(-1);
-
-/// Stores (or clears, with `None`) the LOD level decided by the camera distance.
-pub fn set_level_per_distance(level: Option<u32>) {
-    LEVEL_PER_DISTANCE.store(
-        match level {
-            Some(n) => n.min(3) as i32,
-            None => -1,
-        },
-        Ordering::Relaxed,
-    );
-}
-
-/// The level stored by [`set_level_per_distance`].
-pub fn level_per_kept_distance() -> Option<u32> {
-    match LEVEL_PER_DISTANCE.load(Ordering::Relaxed) {
-        n if n < 0 => None,
-        n => Some(n as u32),
-    }
-}
-
-/// LOD choice order: `LM24_CAR_LOD` always wins; then the distance level; otherwise 0.
-pub fn lod_level_with(env: Option<&str>, from_distance: Option<u32>) -> Option<u32> {
+/// The geometry strip: `LM24_CAR_LOD` always wins (`all` or a non-number = the 4 strips, `0`..`3`
+/// = that strip); without it, the 4 strips if the car asks for them ([`Car::all_strips`]),
+/// otherwise strip 0 (the finest).
+pub fn lod_level_with(env: Option<&str>, all_strips: bool) -> Option<u32> {
     match env {
         Some("all") => None,
         Some(s) => s.trim().parse::<u32>().ok().map(|n| n.min(3)),
-        None => Some(from_distance.unwrap_or(0)),
+        None if all_strips => None,
+        None => Some(0),
     }
 }
 
@@ -589,6 +575,10 @@ pub struct Car {
     /// The 4 wheels, in order: front left, front right, rear left, rear right (by position, not by
     /// name).
     pub wheels: Vec<Wheel>,
+    /// The 4 LOD strips in [`Car::geometry`] (false at birth = strip 0 only). `lm24-app` turns it on
+    /// in the copies the race draws: one mesh per strip, showing per car and per frame the one of
+    /// the `PrepareObjectModel` level ([`Car::face_strip`]). Off with Car Detail Max (improvement).
+    pub all_strips: bool,
 }
 
 impl Car {
@@ -688,6 +678,7 @@ impl Car {
             materials,
             normal: lm.normals,
             wheels,
+            all_strips: false,
         })
     }
 
@@ -889,22 +880,31 @@ impl Car {
         (from.min(total), until.min(total).max(from.min(total)))
     }
 
-    /// The requested LOD level; by default `Some(0)`, the finest strip, drawn when the car is
-    /// close.
-    fn lod_level() -> Option<u32> {
-        // `LM24_CAR_LOD` always wins; then the level set from the camera
-        // ([`set_level_per_distance`]).
-        lod_level_with(
-            std::env::var("LM24_CAR_LOD").ok().as_deref(),
-            level_per_kept_distance(),
-        )
+    /// The requested LOD strip: with [`Car::all_strips`] the 4 (`None`; the drawing picks one per
+    /// frame, as `PrepareObjectModel` `0x45d620`), otherwise strip 0.
+    fn lod_level(&self) -> Option<u32> {
+        lod_level_with(std::env::var("LM24_CAR_LOD").ok().as_deref(), self.all_strips)
+    }
+
+    /// The LOD level (`0..3`, the `model+0xe0` that draws it) of face `k` of [`Car::geometry`]:
+    /// with the 4 strips, the strip the index falls in ([`Car::lod_strip`]); with one, its level.
+    pub fn face_strip(&self, k: usize) -> u32 {
+        match self.lod_level() {
+            Some(n) => n,
+            None => (0..4)
+                .find(|&m| {
+                    let (from, until) = self.lod_strip(m);
+                    k >= from && k < until
+                })
+                .unwrap_or(0),
+        }
     }
 
     /// The faces of the current LOD strip ([`Car::lod_strip`]) with their texture and material
     /// class resolved.
     pub fn geometry(&self) -> Vec<CarFace> {
         let turn_off = std::env::var("LM24_CAR_GROUPS").ok().as_deref() == Some("0");
-        let (from, until) = match Self::lod_level() {
+        let (from, until) = match self.lod_level() {
             Some(mode) => self.lod_strip(mode),
             None => (0, usize::MAX),
         };
@@ -2262,7 +2262,10 @@ mod tests {
 
     #[test]
     fn lod_thresholds_are_from_game() {
-        assert_eq!(LOD_THRESHOLDS, [4000.0, 7000.0, 10000.0]);
+        assert_eq!(LOD_THRESHOLDS, [9000.0, 12000.0, 15000.0]);
+        assert_eq!(thresholds_for_detail(0), LOD_LOW_PRESET);
+        assert_eq!(thresholds_for_detail(1), LOD_MEAN_PRESET);
+        assert_eq!(thresholds_for_detail(2), LOD_HIGH_PRESET);
         assert_eq!(LOD_LOW_PRESET, [4000.0, 7000.0, 10000.0]); // 0x0FA0 / 0x1B58 / 0x2710
         assert_eq!(LOD_MEAN_PRESET, [6000.0, 9000.0, 12000.0]); // 0x1770 / 0x2328 / 0x2EE0
         assert_eq!(LOD_HIGH_PRESET, [9000.0, 12000.0, 15000.0]); // 0x2328 / 0x2EE0 / 0x3A98
@@ -2284,7 +2287,7 @@ mod tests {
         assert_eq!(level_per_distance(1.0), 0);
         assert_eq!(level_per_distance(1.0e6), 3);
         assert_eq!(level_per_distance(f32::INFINITY), 3);
-        assert_eq!(level_per_distance(3999.999), 0);
+        assert_eq!(level_per_distance(t[0] - 0.001), 0);
         assert_eq!(
             level_per_distance(-1.0),
             0,
@@ -2294,8 +2297,8 @@ mod tests {
         assert_eq!(
             [
                 level_per_distance(100.0),
-                level_per_distance(5000.0),
-                level_per_distance(8000.0),
+                level_per_distance(10000.0),
+                level_per_distance(13000.0),
                 level_per_distance(20000.0)
             ],
             [0, 1, 2, 3]
@@ -2318,52 +2321,26 @@ mod tests {
             let d = depth_in_ticks(u);
             assert_eq!(level_per_distance(d), 0, "a {u} u ({d:.0} ticks)");
         }
-        assert!((LOD_THRESHOLDS[0] / 4096.0 - 0.9765625).abs() < 1e-6); // ~0,977 u = 1.º
-        assert!((LOD_THRESHOLDS[1] / 4096.0 - 1.7089844).abs() < 1e-6); // ~1,709 u
-        assert!((LOD_THRESHOLDS[2] / 4096.0 - 2.4414063).abs() < 1e-6); // ~2,441 u
-        assert_eq!(level_per_distance(depth_in_ticks(0.96)), 0);
-        assert_eq!(level_per_distance(depth_in_ticks(0.98)), 1);
-        assert_eq!(level_per_distance(depth_in_ticks(2.0)), 2);
-        assert_eq!(level_per_distance(depth_in_ticks(2.5)), 3);
+        assert!((LOD_THRESHOLDS[0] / 4096.0 - 2.1972656).abs() < 1e-6); // ~2.197 u
+        assert!((LOD_THRESHOLDS[1] / 4096.0 - 2.9296875).abs() < 1e-6); // ~2.930 u
+        assert!((LOD_THRESHOLDS[2] / 4096.0 - 3.6621094).abs() < 1e-6); // ~3.662 u
+        assert_eq!(level_per_distance(depth_in_ticks(2.19)), 0);
+        assert_eq!(level_per_distance(depth_in_ticks(2.2)), 1);
+        assert_eq!(level_per_distance(depth_in_ticks(3.0)), 2);
+        assert_eq!(level_per_distance(depth_in_ticks(3.7)), 3);
     }
 
+    /// The geometry strip (`LM24_CAR_LOD` always wins over the car's 4 strips), tested through
+    /// the pure function so the process environment is not touched.
     #[test]
-    fn original_distance_guard() {
-        assert!(lod_and_recomputed(0.0, 0.0));
-        assert!(lod_and_recomputed(65536.0, -65536.0));
-        assert!(!lod_and_recomputed(65537.0, 0.0));
-        assert!(!lod_and_recomputed(0.0, 65537.0));
-        assert!(lod_and_recomputed(1.0, 1.0));
-    }
-
-    #[test]
-    fn env_commands_and_distance_and_second_option() {
-        assert_eq!(lod_level_with(Some("1"), Some(3)), Some(1));
-        assert_eq!(lod_level_with(Some(" 2 "), Some(0)), Some(2));
-        assert_eq!(
-            lod_level_with(Some("9"), None),
-            Some(3),
-            "above 3 stays at 3"
-        );
-        assert_eq!(lod_level_with(Some("all"), Some(2)), None);
-        assert_eq!(lod_level_with(Some("all"), Some(2)), None);
-        assert_eq!(lod_level_with(Some("garbage"), Some(2)), None);
-        assert_eq!(lod_level_with(None, Some(2)), Some(2));
-        assert_eq!(lod_level_with(None, Some(0)), Some(0));
-        assert_eq!(lod_level_with(None, None), Some(0));
-    }
-
-    #[test]
-    fn distance_guard_global_one_level() {
-        assert_eq!(level_per_kept_distance(), None);
-        set_level_per_distance(Some(0));
-        assert_eq!(level_per_kept_distance(), Some(0));
-        set_level_per_distance(None);
-        assert_eq!(level_per_kept_distance(), None);
-        assert_eq!(
-            lod_level_with(None, level_per_kept_distance()),
-            Some(0)
-        );
+    fn env_wins_and_the_4_strips_are_the_second_option() {
+        assert_eq!(lod_level_with(Some("1"), true), Some(1));
+        assert_eq!(lod_level_with(Some(" 2 "), false), Some(2));
+        assert_eq!(lod_level_with(Some("9"), false), Some(3), "above 3 stays at 3");
+        assert_eq!(lod_level_with(Some("all"), false), None);
+        assert_eq!(lod_level_with(Some("garbage"), false), None);
+        assert_eq!(lod_level_with(None, true), None);
+        assert_eq!(lod_level_with(None, false), Some(0));
     }
 
     #[test]

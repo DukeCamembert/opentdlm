@@ -86,6 +86,13 @@ fn car_of<'a, 'b>(cars: &'a [CarInScene<'b>], index: usize) -> Option<&'a CarInS
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BodyCar(pub usize);
 
+/// The LOD strip of the faces of this body mesh (`0..3`, the `model+0xe0` that draws it in
+/// `DrawModelMeshDirect` `0x449a70`; [`lm24_engine::car::Car::face_strip`]). Only with the 4 strips
+/// in the geometry ([`lm24_engine::car::Car::all_strips`]) are there meshes of several strips; the
+/// drawing shows only the one of each car's level.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyStrip(pub u32);
+
 /// The drawing plugin: adds the per-frame systems the scene needs. [`draw`] itself is a plain
 /// function.
 pub struct PluginSceneRender;
@@ -384,7 +391,9 @@ pub fn draw(
     // Car body: faces grouped by texture, already in world space. Step 1: collect the keys of the
     // triangles that come textured (not index 0). `BODY` has duplicate geometry (in `LMCAR01`, 92
     // triangles exist with both texture 0 and 98), which would cause z-fighting.
-    let mut textured: HashSet<Key> = HashSet::new();
+    // With the 4 LOD strips in the geometry the strip is part of the key: a triangle only
+    // duplicates another of the same strip (strips are never drawn together).
+    let mut textured: HashSet<(u32, Key)> = HashSet::new();
     if without_dup() {
         for d in &scene.drawables {
             if d.phase != Phase::Objects || d.pass != Pass::Base {
@@ -404,12 +413,13 @@ pub fn draw(
             let geo = c.car.geometry();
             for &f in faces {
                 if let Some(face) = geo.get(f) {
+                    let strip = c.car.face_strip(f);
                     for t in face_triangles(face) {
-                        textured.insert(tri_key([
+                        textured.insert((strip, tri_key([
                             in_world.point_in_world(t.positions[0]),
                             in_world.point_in_world(t.positions[1]),
                             in_world.point_in_world(t.positions[2]),
-                        ]));
+                        ])));
                     }
                 }
             }
@@ -420,7 +430,10 @@ pub fn draw(
     // face on the same triangle) the original draws the one facing the camera and culls the other
     // by its stored plane, which matches the winding (625/625 and 455/455 in `LMCAR01`). Skipping
     // either one leaves holes.
-    let mut body: HashMap<(usize, Option<usize>, [u8; 3], Mode, bool), Group> = HashMap::new();
+    // The last part of the key is the LOD strip (`model+0xe0`) of the faces: one mesh per strip,
+    // marked with [`BodyStrip`].
+    let mut body: HashMap<(usize, Option<usize>, [u8; 3], Mode, bool, u32), Group> =
+        HashMap::new();
     // Counters for the per-corner colour: how many body drawables carry the table (`colors: Some`),
     // how many faces and vertices received it, and the sRGB minimum and maximum.
     let mut ifaces_with_color = 0usize;
@@ -473,6 +486,7 @@ pub fn draw(
             let Some(face) = geo.get(f) else {
                 continue;
             };
+            let strip = c.car.face_strip(f);
             let triangle_colors = [
                 colors.as_ref().and_then(|v| v.get(k)).copied(),
                 face.second.and_then(|_| {
@@ -496,7 +510,7 @@ pub fn draw(
                 ];
                 // Step 2: index 0 triangles that coincide with a textured one are duplicates and
                 // can be skipped.
-                if without_dup() && tex_key == Some(0) && textured.contains(&tri_key(vs)) {
+                if without_dup() && tex_key == Some(0) && textured.contains(&(strip, tri_key(vs))) {
                     summary.skipped_faces += 1;
                     continue;
                 }
@@ -514,6 +528,7 @@ pub fn draw(
                         if smooth { [255; 3] } else { d.color },
                         d.mode,
                         face.without_cull,
+                        strip,
                     ))
                     .or_default();
                 // The per-corner colour only exists on textured faces with the rebuilt table; see
@@ -569,7 +584,7 @@ pub fn draw(
     let mut car_textures: HashMap<(usize, usize), Handle<Image>> = HashMap::new();
     let mut mesh_vertices = 0usize;
     let mut smooth_materials: HashMap<bool, Handle<StandardMaterial>> = HashMap::new();
-    for ((ci, tex_idx, color, mode, without_cull), g) in body {
+    for ((ci, tex_idx, color, mode, without_cull, strip), g) in body {
         if g.count == 0 {
             continue;
         }
@@ -599,6 +614,7 @@ pub fn draw(
                 Visibility::Inherited,
                 DrawnCar,
                 BodyCar(index),
+                BodyStrip(strip),
             ));
             e.insert(BodyColor { car: index, indices: g.color_indices.clone() });
             if let Some(v) = g.body_vertices(index) {
@@ -616,6 +632,7 @@ pub fn draw(
                 Visibility::Inherited,
                 DrawnCar,
                 BodyCar(index),
+                BodyStrip(strip),
             ));
             if let Some(v) = g.body_vertices(index) {
                 e.insert(v);
@@ -713,6 +730,7 @@ pub fn draw(
             Visibility::Inherited,
             DrawnCar,
             BodyCar(index),
+            BodyStrip(strip),
         ));
         if !g.colors.is_empty() && g.colors.len() == g.positions.len() {
             e.insert(BodyColor {

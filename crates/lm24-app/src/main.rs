@@ -208,8 +208,6 @@ struct View {
     dist: f32,
     /// The radius of the track, to limit the zoom (never inside the track by mistake).
     radius: f32,
-    /// The position of the player's car (if one is drawn), used only for the LOD by distance.
-    car: Option<Vec3>,
     /// Is the debug camera free (`LM24_CAM_FREE=1`)? `false` = the camera keys do nothing.
     free: bool,
     /// Does the camera frame the PACK (`LM24_CAM_PACK=1`)? `false` = it follows the car of the
@@ -431,7 +429,6 @@ fn main() {
         el: 0.0,
         dist: 1.0,
         radius: 1.0,
-        car: None,
         // The debug camera only answers with `LM24_CAM_FREE=1`.
         free: input::free_camera(std::env::var(input::VAR_FREE_CAMERA).ok().as_deref()),
         // The driving camera (the car of the player) is the default mode.
@@ -486,7 +483,6 @@ fn session_keys(
         }
         let p = race.0.player.world_position();
         view.focus = Vec3::new(p[0], p[1], p[2]);
-        view.car = Some(view.focus);
         println!("session: restart: the car went back to the start {p:?} (steps 0, 1st gear)");
     }
 }
@@ -850,10 +846,34 @@ fn mount_scene(
         .collect();
     // The mesh of each opponent (the `+0x554` of its `CAR LMCARnn`); without pieces, that of the
     // player.
+    // --- The car LOD (the `model+0xe0` of `PrepareObjectModel`, `0x45d620`) ---
+    // Each car has 4 LODs of the whole car. With Car Detail Low/Medium/High the copies the scene
+    // draws carry the 4 strips (`Car::all_strips`: one mesh per strip,
+    // `lm24_render_bevy::BodyStrip`) and the frame shows the one of each car's level
+    // (`FrameBinding::update_lod`); with Max (improvement) only strip 0. `LM24_CAR_LOD` always
+    // takes precedence.
+    let car_at_maximum = choice.car_detail == lm24_engine::frontend::CAR_MAXIMUM;
+    let with_strips = |c: &lm24_engine::car::Car| lm24_engine::car::Car {
+        all_strips: !car_at_maximum,
+        ..c.clone()
+    };
+    println!(
+        "Car LOD: Car Detail {} -> {}",
+        choice.car_detail,
+        if car_at_maximum {
+            "Max (improvement): always LOD 0".to_string()
+        } else {
+            format!(
+                "thresholds {:?} ticks, the 4 strips per car",
+                lm24_engine::car::thresholds_for_detail(choice.car_detail)
+            )
+        }
+    );
+    let car = car.as_ref().map(with_strips);
     let ai_meshes: Vec<Option<std::sync::Arc<lm24_engine::car::Car>>> = race
         .ai
         .iter()
-        .map(|i| i.pieces.as_ref().map(|p| p.car.clone()))
+        .map(|i| i.pieces.as_ref().map(|p| std::sync::Arc::new(with_strips(&p.car))))
         .collect();
     let cars: Vec<lm24_engine::render::CarInScene<'_>> = match (&car, &car_tex) {
         (Some(c), Some(t)) => {
@@ -925,50 +945,12 @@ fn mount_scene(
             &car_name,
         )
     );
-    // --- The LOD by distance (the thresholds of `PrepareObjectModel`) ---
     let env_f32 = |name: &str, fallback: f32| {
         std::env::var(name)
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(fallback)
     };
-    let car_in_world = if cars.is_empty() { None } else { Some(spot) };
-    if car_in_world.is_some() {
-        let dist = env_f32("LM24_CAM_DIST", 0.6);
-        let ticks = lm24_engine::car::depth_in_ticks(dist);
-        let length = car
-            .as_ref()
-            .map(|c| {
-                let (mn, mx) = c.box_();
-                mx[2] - mn[2]
-            })
-            .unwrap_or(0.0);
-        let lim = lm24_engine::car::LOD_THRESHOLDS;
-        let level = lm24_engine::car::level_per_distance(ticks);
-        lm24_engine::car::set_level_per_distance(Some(level));
-        println!(
-            "LOD by distance: camera at {dist:.3} u ({ticks:.0} ticks = {:.2} car lengths) -> level {level} | thresholds {:.0}/{:.0}/{:.0} ticks = {:.3}/{:.3}/{:.3} u",
-            if length > 0.0 {
-                dist / length
-            } else {
-                0.0
-            },
-            lim[0],
-            lim[1],
-            lim[2],
-            lim[0] / 4096.0,
-            lim[1] / 4096.0,
-            lim[2] / 4096.0,
-        );
-        if dist > lm24_engine::car::LOD_GUARD / 4096.0 {
-            println!(
-                "LOD by distance: WARNING: at {dist:.1} u the guard of the original (16 u in x/z) may stop the recalculation; the car keeps the previous level"
-            );
-        }
-        if let Ok(v) = std::env::var("LM24_CAR_LOD") {
-            println!("LOD by distance: IGNORED: LM24_CAR_LOD={v:?} takes precedence");
-        }
-    }
 
     if let Some(c) = &car {
         println!(
@@ -1267,7 +1249,6 @@ fn mount_scene(
         el,
         dist,
         radius: r.radius,
-        car: car_in_world,
         free: input::free_camera(free.as_deref()),
         // The pack mode is a variable too: mounting the scene must keep it.
         pack: std::env::var("LM24_CAM_PACK")
@@ -1317,6 +1298,9 @@ fn mount_scene(
     // The drawing runs in each frame (`drawing_bevy`) over the mounted `Scene`.
     {
         let mut d = drawing_bevy::FrameDrawing::new(base_scene, &world.track);
+        // The car LOD thresholds (`FUN_004235d0` from Car Detail); Max has none.
+        d.lod_thresholds = (!car_at_maximum)
+            .then(|| lm24_engine::car::thresholds_for_detail(choice.car_detail));
         // The clock of the race (`0x70625c`/`0x7062e4`) and the colours and the code of the `.coN`.
         d.frame_link.with_session_clock(
             choice.grid.as_ref().map_or(0, |g| g.session_kind as i32),
@@ -1440,41 +1424,6 @@ fn drawn_model_lights(
         }
     }
     car_lights::model_lights(g, b)
-}
-
-/// The LOD of the car per frame: the decision of `PrepareObjectModel` (`0x45d620`), from the depth
-/// of the camera.
-fn car_lod_per_frame(view: Res<View>, mut last: Local<Option<u32>>) {
-    let Some(car) = view.car else {
-        return;
-    };
-    let camera = view.position();
-    // The "distance" of the engine is the z component of the camera (the `View` looks at the
-    // `focus`).
-    let look = (view.focus - camera).normalize_or_zero();
-    if !lm24_engine::car::lod_and_recomputed(car.x - camera.x, car.z - camera.z) {
-        // The original only recalculates within 16 u in x/z; outside it keeps the level.
-        return;
-    }
-    let depth = (car - camera).dot(look);
-    let level = lm24_engine::car::level_per_distance(lm24_engine::car::depth_in_ticks(
-        depth,
-    ));
-    if *last != Some(level) {
-        *last = Some(level);
-        println!(
-            "LOD by distance: the camera is at {depth:.3} u from the car ({:.0} ticks) -> level {level}{}",
-            lm24_engine::car::depth_in_ticks(depth),
-            if std::env::var("LM24_CAR_LOD").is_ok() {
-                "  (LM24_CAR_LOD takes precedence: the drawing does not change)"
-            } else {
-                "  (the mesh of the car is only rebuilt at the start: use LM24_CAM_DIST)"
-            }
-        );
-    }
-    if std::env::var("LM24_CAR_LOD").is_err() {
-        lm24_engine::car::set_level_per_distance(Some(level));
-    }
 }
 
 /// The controls of the debug camera (keyboard): only in free mode (`LM24_CAM_FREE=1`,
@@ -2166,7 +2115,6 @@ mod tests {
                 el: 0.0,
                 dist: 1.0,
                 radius: 1.0,
-                car: None,
                 free: false,
                 pack: false,
                 focal: None,

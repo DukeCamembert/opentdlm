@@ -118,6 +118,10 @@ pub struct Choice {
     pub sky_index: Option<u32>,
     /// *HD Sky* of screen 8 (**improvement**, `VideoDetail::hd_sky`): the sky of `sky4.dat`.
     pub hd_sky: bool,
+    /// *Car Detail* of screen 8 (`DAT_006eade8`): `0` Low, `1` Medium, `2` High (the car LOD
+    /// thresholds, `lm24_engine::car::thresholds_for_detail`), `3` = Max (**improvement**,
+    /// `frontend::CAR_MAXIMUM`): cars always at LOD 0.
+    pub car_detail: u8,
     /// The frontend's grid (session kind, list, starting order and player). `None` in the shortcut.
     pub grid: Option<crate::race::FrontendGrid>,
 }
@@ -208,6 +212,7 @@ pub fn shortcut_choice() -> Choice {
         race_options: crate::simulation::RaceOptions::default(),
         sky_index: None,
         hd_sky: false,
+        car_detail: 2,
         grid: None,
     }
 }
@@ -4013,6 +4018,7 @@ pub fn frontend_step(
                     race_options: frontend_race_options(&frontend.0.menus.game),
                     sky_index: frontend_sky_index(&frontend.0.menus.game),
                     hd_sky: frontend.0.menus.options.detail.hd_sky,
+                    car_detail: frontend.0.menus.options.detail.value(lm24_engine::frontend::CAR_DETAIL),
                     grid: Some(crate::race::FrontendGrid::from_game(
                         &frontend.0.menus.game,
                     )),
@@ -4498,8 +4504,6 @@ pub fn log_systems(app: &mut App) {
                 crate::apply_camera
                     .after(crate::camera_keys)
                     .after(crate::camera_mouse)
-                    .after(crate::frame_binding::frame_system),
-                crate::car_lod_per_frame
                     .after(crate::frame_binding::frame_system),
                 // The music (CD or folder): the requests of the pause and the end of the tracks.
                 crate::music::music_system
@@ -5889,6 +5893,7 @@ pub fn run_headless(seconds: f32) -> i32 {
         race_options: frontend_race_options(&app.menus.game),
         sky_index: frontend_sky_index(&app.menus.game),
         hd_sky: app.menus.options.detail.hd_sky,
+        car_detail: app.menus.options.detail.value(lm24_engine::frontend::CAR_DETAIL),
         grid: Some(crate::race::FrontendGrid::from_game(&app.menus.game)),
     };
     let (h, m) = app.menus.game.hour_and_minutes();
@@ -6660,6 +6665,7 @@ mod tests {
             race_options: crate::simulation::RaceOptions::default(),
             sky_index: None,
             hd_sky: false,
+            car_detail: 2,
             grid: None,
         };
         let world =
@@ -6721,6 +6727,7 @@ mod tests {
                 race_options: crate::simulation::RaceOptions::default(),
                 sky_index: None,
                 hd_sky: false,
+                car_detail: 2,
                 grid: None,
             })
             .insert_resource(crate::View {
@@ -6729,7 +6736,6 @@ mod tests {
                 el: 0.0,
                 dist: 1.0,
                 radius: 1.0,
-                car: None,
                 free: false,
                 pack: false,
                 focal: None,

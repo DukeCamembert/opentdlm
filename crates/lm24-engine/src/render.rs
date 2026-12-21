@@ -46,18 +46,24 @@ pub const NAMES_IN_SKY_DAT: [&str; SKY_N_BANDS] = ["SKY1", "SKY2", "SKY3", "SKY4
 
 /// `LoadSky` (`d3ddll.dll` `0x10005f30`): replaces the pixels of `SKY1..SKY5` in the `.tex` with
 /// the 5 images of group `group` of `Data\Gfx\sky2.dat`.
+///
+/// With `high` (the menu's *HD Sky*, **improvement**) it reads `sky4.dat`: the same group at twice
+/// the resolution, which the original `LoadSky` opens with `+0x20e28 = 2`. The textures take the
+/// size of the images (the sky UVs go from 0 to 1).
 pub fn swap_sky_by_sky_dat(
     tex: &mut lm24_data::tex::TexFile,
     data: &std::path::Path,
     group: u32,
+    high: bool,
 ) -> Result<usize, String> {
-    let dat = lm24_data::gfx_dat::GfxDat::open(data.join("Gfx").join("sky2.dat"))
-        .map_err(|e| format!("sky2.dat: {e}"))?;
+    let file = if high { "sky4.dat" } else { "sky2.dat" };
+    let dat = lm24_data::gfx_dat::GfxDat::open(data.join("Gfx").join(file))
+        .map_err(|e| format!("{file}: {e}"))?;
     let first = group as usize * SKY_N_BANDS;
     let mut swapped = 0;
     for (k, name) in NAMES_IN_SKY_DAT.iter().enumerate() {
         let Some(img) = dat.image(first + k) else {
-            return Err(format!("sky2.dat without image {}", first + k));
+            return Err(format!("{file} without image {}", first + k));
         };
         let Some(i) = tex
             .textures
@@ -67,13 +73,27 @@ pub fn swap_sky_by_sky_dat(
             continue;
         };
         let t = &tex.textures[i];
-        if (u32::from(img.width), u32::from(img.height)) != (t.width, t.height) {
-            return Err(format!(
-                "{name}: {}x{} no .tex, {}x{} no sky2.dat",
-                t.width, t.height, img.width, img.height
-            ));
-        }
-        if tex.replace_rgba(i, img.rgba8_how_load_sky(dat.data())) {
+        let (w, h) = (u32::from(img.width), u32::from(img.height));
+        let rgba = img.rgba8_how_load_sky(dat.data());
+        let replaced = if high {
+            // `sky4.dat` has twice each side of the `.tex` `SKY1..SKY5`.
+            if (w, h) != (t.width * 2, t.height * 2) {
+                return Err(format!(
+                    "{name}: {}x{} in the .tex, {w}x{h} in {file}",
+                    t.width, t.height
+                ));
+            }
+            tex.replace_rgba_with_size(i, w, h, rgba)
+        } else {
+            if (w, h) != (t.width, t.height) {
+                return Err(format!(
+                    "{name}: {}x{} in the .tex, {w}x{h} in {file}",
+                    t.width, t.height
+                ));
+            }
+            tex.replace_rgba(i, rgba)
+        };
+        if replaced {
             swapped += 1;
         }
     }

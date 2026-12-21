@@ -324,7 +324,7 @@ fn tex_sky2_dat_swap_sky_group() {
         .position(|t| t.name().eq_ignore_ascii_case("SKY1"))
         .expect("SKY1 no .tex");
     let before = tex.decode_base_rgba8(&tex.textures[i]).unwrap();
-    let n = lm24_engine::render::swap_sky_by_sky_dat(&mut tex, &data, 4).unwrap();
+    let n = lm24_engine::render::swap_sky_by_sky_dat(&mut tex, &data, 4, false).unwrap();
     assert_eq!(n, 5);
     let after = tex.decode_base_rgba8(&tex.textures[i]).unwrap();
     assert_eq!(before.len(), after.len());
@@ -336,4 +336,29 @@ fn tex_sky2_dat_swap_sky_group() {
         .ok()
         .and_then(|s| s.get(4).and_then(|c| c.rgb_at(28)));
     assert_eq!(weather.sky.map(|c| (c.r, c.g, c.b)), co4.map(|c| (c.r, c.g, c.b)));
+}
+
+/// *HD Sky* (improvement): the same `sky4.dat` group replaces the 5 `SKY*` at twice the size.
+#[test]
+fn sky4_dat_group_replaces_sky_at_twice_the_size() {
+    let Some(root) = root() else {
+        eprintln!("[skip] no game installation");
+        return;
+    };
+    let data = lm24_core::game_dir::data_dir(&root);
+    let Ok(mut tex) = TexFile::open(data.join("track02").join("track02.tex")) else {
+        return;
+    };
+    let i = tex
+        .textures
+        .iter()
+        .position(|t| t.name().eq_ignore_ascii_case("SKY1"))
+        .expect("SKY1 in the .tex");
+    let (w, h) = (tex.textures[i].width, tex.textures[i].height);
+    let n = lm24_engine::render::swap_sky_by_sky_dat(&mut tex, &data, 4, true).unwrap();
+    assert_eq!(n, 5);
+    let t = &tex.textures[i];
+    assert_eq!((t.width, t.height), (w * 2, h * 2));
+    let px = tex.decode_base_rgba8(t).unwrap();
+    assert_eq!(px.len(), (w * 2 * h * 2 * 4) as usize);
 }

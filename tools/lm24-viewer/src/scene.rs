@@ -143,8 +143,10 @@ fn build(
     let tex_path = data.join(&track.dir_name).join(format!("{}.tex", track.dir_name));
     let mut tex = TexFile::open(&tex_path).map_err(|e| format!("{}: {e}", tex_path.display()))?;
     // `LoadSky`: the `.tex` SKY1..5 replaced by the `sky2.dat` group (as in the game).
+    // `LM24_HD_SKY=1`: the sky of `sky4.dat` (the game's *HD Sky* improvement).
+    let hd_sky = std::env::var("LM24_HD_SKY").is_ok_and(|v| v.trim() == "1");
     if let Some(g) = sky_index.or(world.weather.color_index) {
-        if let Err(e) = render::swap_sky_by_sky_dat(&mut tex, &data, g) {
+        if let Err(e) = render::swap_sky_by_sky_dat(&mut tex, &data, g, hd_sky) {
             warn!("sky: could not swap group {g}: {e}");
         }
     }

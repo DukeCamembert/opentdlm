@@ -719,6 +719,7 @@ pub const VIDEO_ITEMS_DETAIL: &[Item] = &[
     detail_line(5),
     detail_line(6),
     detail_line(7),
+    detail_line(HD_SKY),
     item("Back", Action::ReturnToPrevious),
 ];
 
@@ -734,6 +735,7 @@ pub const ITEMS_VIDEO_DETAIL_WITH_INSTALL: &[Item] = &[
     detail_line(6),
     detail_line(7),
     detail_line(8),
+    detail_line(HD_SKY),
     item("Back", Action::ReturnToPrevious),
 ];
 
@@ -5242,8 +5244,9 @@ pub struct DetailOption {
 const ON: &[&str] = &["Off", "On"];
 
 /// The 9 options of screen 8 (Video Detail Options), in the order of constructor `FUN_1002fce0`.
-/// The text drawn is `"<name> <choice>"`.
-pub const VIDEO_DETAIL_LABEL: [DetailOption; 9] = [
+/// The text drawn is `"<name> <choice>"`. The 10th (*HD Sky*, [`HD_SKY`]) is an **improvement** and
+/// always comes before *Back*.
+pub const VIDEO_DETAIL_LABEL: [DetailOption; 10] = [
     DetailOption {
         name: "Bilinear",
         choices: ON,
@@ -5278,6 +5281,10 @@ pub const VIDEO_DETAIL_LABEL: [DetailOption; 9] = [
     },
     DetailOption {
         name: "Force 2MB Textures",
+        choices: ON,
+    },
+    DetailOption {
+        name: "HD Sky",
         choices: ON,
     },
 ];
@@ -5324,6 +5331,12 @@ impl DisplayMode {
 /// The index of *Force 2MB Textures* in [`VIDEO_DETAIL_LABEL`].
 pub const FORCE_2MB: usize = 8;
 
+/// **Improvement:** the index of *HD Sky* in [`VIDEO_DETAIL_LABEL`]. When on, the race reads the
+/// sky from `sky4.dat` (the same sky at twice the resolution) instead of `sky2.dat`. In the
+/// original it is `+0x20e28 = 2`, which only `LoadGraphicsDll` sets, with a track `n + 20` that the
+/// installation does not have.
+pub const HD_SKY: usize = 9;
+
 /// The detail options (screen 8). `values[i]` is the shared field that option `i` reads and writes:
 /// `+0x20e1c`, `+0x20e20`, `+0x20e24`, `+0x20e2c`…
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5333,6 +5346,8 @@ pub struct VideoDetail {
     /// *Force 2MB Textures* (`DAT_1024f028`). Without *install* it is always on, see
     /// [`Menus::apply_detail`].
     pub force_2mb: bool,
+    /// *HD Sky* ([`HD_SKY`], improvement): the sky of `sky4.dat`. Off by default (the original).
+    pub hd_sky: bool,
 }
 
 impl Default for VideoDetail {
@@ -5342,15 +5357,17 @@ impl Default for VideoDetail {
         Self {
             values: [1, 1, 1, 1, 1, 2, 1, 1],
             force_2mb: true,
+            hd_sky: false,
         }
     }
 }
 
 impl VideoDetail {
-    /// The value of option `i` (0..8; 8 is `force_2mb`).
+    /// The value of option `i` (0..9; 8 is `force_2mb`, 9 is `hd_sky`).
     pub fn value(&self, i: usize) -> u8 {
         match i {
             FORCE_2MB => self.force_2mb as u8,
+            HD_SKY => self.hd_sky as u8,
             _ => self.values.get(i).copied().unwrap_or(0),
         }
     }
@@ -5369,6 +5386,7 @@ impl VideoDetail {
         let new = (before as i32 + this_step).clamp(0, n - 1) as u8;
         match i {
             FORCE_2MB => self.force_2mb = new != 0,
+            HD_SKY => self.hd_sky = new != 0,
             _ => self.values[i] = new,
         }
         new != before
@@ -8045,11 +8063,11 @@ impl Menus {
         match e {
             Input::Left | Input::Right => {
                 let this_step = if e == Input::Left { -1 } else { 1 };
-                let i = self.block().selected;
-                // Only the lines that are lists: 0..7 always, 8 only with *install*.
-                let is_list = i < FORCE_2MB || (i == FORCE_2MB && self.options.install);
-                if is_list && self.options.detail.cycle(i, this_step) {
-                    p.push(Request::Sound(VALUE_SOUND));
+                // Only the lines that are lists: 0..7 always, 8 only with *install*, and *HD Sky*.
+                if let Some(i) = self.detail_of_line(self.block().selected) {
+                    if self.options.detail.cycle(i, this_step) {
+                        p.push(Request::Sound(VALUE_SOUND));
+                    }
                 }
             }
             _ => self.navigate_list(e, p),
@@ -8105,10 +8123,9 @@ impl Menus {
                     _ => None,
                 }
             }
-            VIDEO_DETAIL if s < FORCE_2MB || (s == FORCE_2MB && self.options.install) => Some((
-                VIDEO_DETAIL_LABEL[s].choices.len(),
-                usize::from(self.options.detail.value(s)),
-            )),
+            VIDEO_DETAIL => self.detail_of_line(s).map(|i| {
+                (VIDEO_DETAIL_LABEL[i].choices.len(), usize::from(self.options.detail.value(i)))
+            }),
             _ => None,
         }
     }
@@ -8124,6 +8141,19 @@ impl Menus {
             [true, false]
         } else {
             [true, true]
+        }
+    }
+
+    /// The [`VIDEO_DETAIL_LABEL`] option of line `s` of screen 8, if the line is a list: `0..7`
+    /// always, 8 (*Force 2MB Textures*) only with *install*, and the line before *Back* is
+    /// [`HD_SKY`] (improvement). `None` on *Back*.
+    pub fn detail_of_line(&self, s: usize) -> Option<usize> {
+        let hd = if self.options.install { HD_SKY } else { FORCE_2MB };
+        match s {
+            _ if s < FORCE_2MB => Some(s),
+            _ if s == hd => Some(HD_SKY),
+            FORCE_2MB if self.options.install => Some(FORCE_2MB),
+            _ => None,
         }
     }
 
@@ -9367,7 +9397,13 @@ impl Menus {
                     right: Some(FOOTER_CHOOSE[i]),
                 };
             }
-            VIDEO_DETAIL if line == 9 => Some(FOOTER_CHOOSE[i]),
+            // *Back* with *install* (9 in the original; 10 with *HD Sky*, improvement). Without
+            // *install*, *Back* shows *Left/Right* (a defect of the original, which only tests 9).
+            VIDEO_DETAIL
+                if self.options.install && line == ITEMS_VIDEO_DETAIL_WITH_INSTALL.len() - 1 =>
+            {
+                Some(FOOTER_CHOOSE[i])
+            }
             VIDEO_DETAIL => Some(FOOTER_LR_CHOOSE[i]),
             // Screen 20 (`DrawSaveGameMenu` `0x10044c60`): only `"Esc - %s"` (Back) at (610, 462).
             SAVE_GAME_LIST => {
@@ -14713,7 +14749,8 @@ mod tests {
 
     #[test]
     fn screen_8_has_9_options_and_changes_values() {
-        assert_eq!(VIDEO_DETAIL_LABEL.len(), 9);
+        assert_eq!(VIDEO_DETAIL_LABEL.len(), 10);
+        assert_eq!(VIDEO_DETAIL_LABEL[HD_SKY].name, "HD Sky");
         assert_eq!(VIDEO_DETAIL_LABEL[0].name, "Bilinear");
         assert_eq!(VIDEO_DETAIL_LABEL[5].name, "Car Detail");
         assert_eq!(VIDEO_DETAIL_LABEL[5].choices, &["Low", "Medium", "High"]);
@@ -14836,17 +14873,22 @@ mod tests {
         m.go_to(VIDEO_DETAIL);
         assert!(!m.options.install, "`FUN_10019140` sets install to 0");
         let t = screen_texts(&m);
-        assert_eq!(t.len(), 9);
+        assert_eq!(t.len(), 10);
         assert_eq!(t[0], "Bilinear On");
         assert_eq!(t[5], "Car Detail High");
         assert_eq!(t[7], "Track Light All");
-        assert_eq!(
-            t[8], "Back",
-            "without install item 8 is Back (`DAT_101f26a8`)"
-        );
+        // The *HD Sky* improvement comes before *Back* (item 8 of the original, `DAT_101f26a8`).
+        assert_eq!(t[8], "HD Sky Off");
+        assert_eq!(t[9], "Back");
         assert_eq!(m.description().texts[0], "Video Detail Options");
         assert_eq!((m.description().style, m.description().visible), (2, 5));
+        // Left/right on *HD Sky* switch it on and stop.
         m.mut_block().selected = 8;
+        assert_eq!(m.run_step(Input::Right), vec![Request::Sound(VALUE_SOUND)]);
+        assert!(m.options.detail.hd_sky);
+        assert_eq!(m.run_step(Input::Right), vec![], "stops at On");
+        // Left/right on *Back* do nothing; Enter returns to the previous screen.
+        m.mut_block().selected = 9;
         assert_eq!(m.run_step(Input::Right), vec![]);
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, OPTIONS);
@@ -14863,13 +14905,18 @@ mod tests {
         m.go_to(OPTIONS);
         m.go_to(VIDEO_DETAIL);
         let t = screen_texts(&m);
-        assert_eq!(t.len(), 10);
+        assert_eq!(t.len(), 11);
         assert_eq!(t[8], "Force 2MB Textures On");
-        assert_eq!(t[9], "Back");
+        assert_eq!(t[9], "HD Sky Off");
+        assert_eq!(t[10], "Back");
         m.mut_block().selected = 8;
         assert_eq!(m.run_step(Input::Left), vec![Request::Sound(VALUE_SOUND)]);
         assert!(!m.options.detail.force_2mb, "with install, Off stays");
         assert_eq!(m.run_step(Input::Left), vec![], "stops at Off");
+        // Enter on 8 and 9 (lists) does not leave; on 10 it does.
+        m.run_step(Input::Confirm);
+        assert_eq!(m.screen, VIDEO_DETAIL);
+        m.run_step(Input::Low);
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, VIDEO_DETAIL);
         m.run_step(Input::Low);
@@ -16717,8 +16764,9 @@ mod tests {
         let mut m = menus();
         m.go_to(OPTIONS);
         m.go_to(VIDEO_DETAIL);
-        for line in 0..9 {
+        for line in 0..10 {
             in_line(&mut m, line);
+            // Without install, Back (8 in the original, 9 with *HD Sky*) gets L/R (`0x1002fc15`).
             assert_eq!(pair(&m), (SHIFT, LR), "line {line}");
         }
         m.options.install = true;
@@ -16726,6 +16774,8 @@ mod tests {
         in_line(&mut m, 8);
         assert_eq!(pair(&m), (SHIFT, LR), "the Force 2MB list");
         in_line(&mut m, 9);
+        assert_eq!(pair(&m), (SHIFT, LR), "HD Sky");
+        in_line(&mut m, 10);
         assert_eq!(pair(&m), (SHIFT, CHOOSE), "Back with an installation");
     }
 

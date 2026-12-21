@@ -190,7 +190,7 @@ impl Translations {
 
 /// The texts of the options added by the rewrite (improvements; the original does not have them),
 /// in the game's 6 languages.
-pub const IMPROVEMENT_TEXTS: [[&str; 6]; 16] = [
+pub const IMPROVEMENT_TEXTS: [[&str; 6]; 17] = [
     // The line of screen 3 with a wheel connected, on the model of *Define Controller*.
     [
         "Define Wheel",
@@ -271,6 +271,8 @@ pub const IMPROVEMENT_TEXTS: [[&str; 6]; 16] = [
         "Pausa Musica",
         "Pausar Música",
     ],
+    // The *HD Sky* line of screen 8; On/Off comes from the original tables.
+    ["HD Sky", "Ciel HD", "HD-Himmel", "Cielo HD", "Cielo HD", "Céu HD"],
 ];
 
 /// The CD texts in the pause menu (`Lang.SetupLanguages` `0x464114..0x464374`).
@@ -572,6 +574,11 @@ mod tests {
             assert!(!l.contains("Channels") && !l.contains("Unlimited"), "{l}");
         }
         assert_eq!(line(5), "Canais - Ilimitados");
+        for i in 1..6u8 {
+            let l = t.translate_composite("HD Sky - On", i);
+            println!("{i}: {l}");
+            assert!(!l.contains("HD Sky"), "{l}");
+        }
         assert_eq!(t.translate_composite("Channels - 16", 5), "Canais - 16");
         for i in 1..6u8 {
             assert_ne!(t.translate_composite("Define Wheel", i), "Define Wheel", "language {i}");

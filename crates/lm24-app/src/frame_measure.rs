@@ -98,6 +98,7 @@ fn n24_hours_choice() -> Option<Choice> {
         automatic: true,
         race_options: crate::simulation::RaceOptions::default(),
         sky_index: Some(0),
+        hd_sky: false,
         grid: Some(grid),
     })
 }

@@ -116,6 +116,8 @@ pub struct Choice {
     /// The index of the `.coN` and of the sky (`+0x20c44` = `DAT_006eabf8`) drawn by the frontend
     /// ([`frontend_sky_index`]).
     pub sky_index: Option<u32>,
+    /// *HD Sky* of screen 8 (**improvement**, `VideoDetail::hd_sky`): the sky of `sky4.dat`.
+    pub hd_sky: bool,
     /// The frontend's grid (session kind, list, starting order and player). `None` in the shortcut.
     pub grid: Option<crate::race::FrontendGrid>,
 }
@@ -205,6 +207,7 @@ pub fn shortcut_choice() -> Choice {
         automatic: false,
         race_options: crate::simulation::RaceOptions::default(),
         sky_index: None,
+        hd_sky: false,
         grid: None,
     }
 }
@@ -500,6 +503,13 @@ pub fn translated_text(menus: &Menus, item: &frontend::Item) -> String {
             None => translate_name(&text, " - ", language),
         },
         Label::LoadLeMans(_) => translate_name(&text, " - ", language),
+        // *HD Sky* (improvement): `"<name> <value>"` like the other lines, each part from its own
+        // table (*On*/*Off* comes from the original).
+        Label::Detail(frontend::HD_SKY) => format!(
+            "{} {}",
+            translate(frontend::VIDEO_DETAIL_LABEL[frontend::HD_SKY].name, language),
+            translate(menus.options.detail.text(frontend::HD_SKY), language)
+        ),
         Label::Control(
             L::SensitivityX | L::SensitivityY | L::DeadZoneX | L::DeadZoneY,
         ) => translate_name(&text, "  ", language),
@@ -4002,6 +4012,7 @@ pub fn frontend_step(
                         == lm24_engine::frontend::Transmission::Automatic,
                     race_options: frontend_race_options(&frontend.0.menus.game),
                     sky_index: frontend_sky_index(&frontend.0.menus.game),
+                    hd_sky: frontend.0.menus.options.detail.hd_sky,
                     grid: Some(crate::race::FrontendGrid::from_game(
                         &frontend.0.menus.game,
                     )),
@@ -5877,6 +5888,7 @@ pub fn run_headless(seconds: f32) -> i32 {
         automatic: app.menus.game.adjustments.box_ == lm24_engine::frontend::Transmission::Automatic,
         race_options: frontend_race_options(&app.menus.game),
         sky_index: frontend_sky_index(&app.menus.game),
+        hd_sky: app.menus.options.detail.hd_sky,
         grid: Some(crate::race::FrontendGrid::from_game(&app.menus.game)),
     };
     let (h, m) = app.menus.game.hour_and_minutes();
@@ -6648,6 +6660,7 @@ mod tests {
             automatic: menus.game.adjustments.box_ == lm24_engine::frontend::Transmission::Automatic,
             race_options: crate::simulation::RaceOptions::default(),
             sky_index: None,
+            hd_sky: false,
             grid: None,
         };
         let world =
@@ -6708,6 +6721,7 @@ mod tests {
                 automatic: false,
                 race_options: crate::simulation::RaceOptions::default(),
                 sky_index: None,
+                hd_sky: false,
                 grid: None,
             })
             .insert_resource(crate::View {

@@ -646,8 +646,12 @@ fn mount_scene(
             &mut tex,
             &lm24_core::game_dir::data_dir(&game.runtime.root),
             g,
+            choice.hd_sky,
         ) {
-            Ok(n) => println!("sky: group {g} of sky2.dat in {n} SKY textures"),
+            Ok(n) => println!(
+                "sky: group {g} of {} in {n} SKY textures",
+                if choice.hd_sky { "sky4.dat (HD Sky, improvement)" } else { "sky2.dat" }
+            ),
             Err(e) => eprintln!("sky: group {g} not replaced: {e}"),
         }
     }

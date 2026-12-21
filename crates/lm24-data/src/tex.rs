@@ -274,6 +274,27 @@ impl TexFile {
         true
     }
 
+    /// Like [`Self::replace_rgba`], but with another size: the texture becomes `width × height`
+    /// (*HD Sky*, improvement: the `sky4.dat` images are twice the `.tex` `SKY1..SKY5`). Only the
+    /// base texture changes; the file data stays.
+    pub fn replace_rgba_with_size(
+        &mut self,
+        index: usize,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> bool {
+        if rgba.len() != width as usize * height as usize * 4 {
+            return false;
+        }
+        let Some(t) = self.textures.get_mut(index) else {
+            return false;
+        };
+        (t.width, t.height) = (width, height);
+        self.substitutes.insert(index, rgba);
+        true
+    }
+
     /// Opens and parses a `.tex` from disk.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, TexError> {
         Ok(Self::parse(&std::fs::read(path)?)?)

@@ -228,7 +228,7 @@ pub fn improvement_path(profile: &Path) -> PathBuf {
 
 /// The text of that file: one `key=value` per line (`music` = `cd`/`folder`/`app`, `cd_drive` =
 /// `auto` or a drive letter, `pause_music` = `yes`/`no`, `display` =
-/// `windowed`/`borderless`/`fullscreen`), then the saved control maps.
+/// `windowed`/`borderless`/`fullscreen`, `hd_sky` = `yes`/`no`), then the saved control maps.
 pub fn improvement_text(menus: &Menus) -> String {
     let music = match menus.options.sound.music_origin {
         frontend::MusicOrigin::AudioCd => "cd",
@@ -243,7 +243,10 @@ pub fn improvement_text(menus: &Menus) -> String {
     };
     let maps = crate::saved_controls::text(&menus.options).replace('\n', "\r\n");
     let display = display_mode_text(menus.options.display_mode);
-    format!("music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\n{maps}")
+    let hd_sky = if menus.options.detail.hd_sky { "yes" } else { "no" };
+    format!(
+        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\n{maps}"
+    )
 }
 
 /// The value of the `display` key.
@@ -295,6 +298,8 @@ pub fn apply_improvements(menus: &mut Menus, text: &str) {
             Some(("cd_drive", "auto")) => menus.options.sound.cd_reader = None,
             Some(("pause_music", "yes")) => menus.options.sound.music_pause = true,
             Some(("pause_music", "no")) => menus.options.sound.music_pause = false,
+            Some(("hd_sky", "yes")) => menus.options.detail.hd_sky = true,
+            Some(("hd_sky", "no")) => menus.options.detail.hd_sky = false,
             Some(("cd_drive", l)) if is_one_drive_letter(l) => {
                 menus.options.sound.cd_reader = Some(l.to_ascii_uppercase())
             }
@@ -513,6 +518,17 @@ mod tests {
         apply_improvements(&mut m, "cd_drive=auto\r\n");
         assert_eq!(m.options.sound.cd_reader, None);
         assert!(improvement_text(&m).contains("cd_drive=auto"));
+    }
+
+    #[test]
+    fn hd_sky_is_read_from_improvements_ini() {
+        let mut m = Menus::new();
+        assert!(!m.options.detail.hd_sky, "off by default (the original)");
+        apply_improvements(&mut m, "hd_sky=yes\r\n");
+        assert!(m.options.detail.hd_sky);
+        assert!(improvement_text(&m).contains("hd_sky=yes"));
+        apply_improvements(&mut m, "hd_sky=no\r\n");
+        assert!(!m.options.detail.hd_sky);
     }
 
     #[test]

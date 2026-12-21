@@ -37,6 +37,14 @@ pub struct FrameSummary {
     pub visible_cars: Vec<usize>,
     /// Objects of the visible list that went through `SetupObjectRender`.
     pub objects_with_setup: usize,
+    /// The cars (`Scene` indices) whose object did `SetupObjectRender` this frame (the body light):
+    /// the object loop of `RaceRender` (`0x458b66..0x458ca6`) only calls it with the `+0x44` stamp
+    /// older than `0x6fe17c` (the clock light changed) or, at LOD 0, on the camera car and 1 frame
+    /// in 4 on the others ([`crate::race_drawing::draw_objects`]).
+    pub light_cars: Vec<usize>,
+    /// The cars whose object recomputed the glow (`IRenderer_CalculateSpecularReflections`, only at
+    /// LOD 0, on the camera car and 1 frame in 4 on the others).
+    pub glow_cars: Vec<usize>,
     pub streak_rain: usize,
     pub splash_rain: usize,
     pub effects: usize,
@@ -98,6 +106,9 @@ pub struct FrameDrawing {
     /// The Car Detail thresholds of screen 8 (`lm24_engine::car::thresholds_for_detail`); `None` =
     /// Max (improvement): the cars always stay at LOD 0.
     pub lod_thresholds: Option<[f32; 3]>,
+    /// How many drawings have run (`execute_with`): whoever reads the [`FrameSummary`] knows if it
+    /// belongs to this Bevy frame.
+    pub drawings: u64,
 }
 
 /// A headlight of a car: what the drawing needs from `VisualCar`.
@@ -236,6 +247,7 @@ impl FrameDrawing {
             dazzle: Default::default(),
             lod_levels: Vec::new(),
             lod_thresholds: Some(lm24_engine::car::LOD_THRESHOLDS),
+            drawings: 0,
         }
     }
 
@@ -317,6 +329,18 @@ impl FrameDrawing {
                 .unwrap_or(false);
             // The game's `RandModulo` for the flashes of `DrawTrackTile`.
             self.link.game_rng = Some(self.frame_link.rng);
+            // `0x6fe17c`: the `0x6fd860` of the last recomputation of the clock colours
+            // (`0x466d5d`/`0x466d88`).
+            self.link.frame_light = self.frame_link.clock.last_frame;
+            // The cars that do not enter the visible list (the player is always lit, as in
+            // `car_light::relight_cars`).
+            self.link.outside_list = self
+                .outside_view
+                .iter()
+                .chain(&self.hidden_cars)
+                .copied()
+                .filter(|&k| k != 0)
+                .collect();
             self.frame = self.link.frame(&mut e);
             if let Some(g) = self.link.game_rng.take() {
                 self.frame_link.rng = g;
@@ -325,6 +349,7 @@ impl FrameDrawing {
         }
         self.regions = regions;
         self.last = self.summary();
+        self.drawings += 1;
     }
 
     /// The drawing with the camera and clock already computed (`RaceFrame` calls both).
@@ -412,6 +437,8 @@ impl FrameDrawing {
                     }
                 )
             }),
+            light_cars: self.link.cars_with_step(ObjectStep::Setup),
+            glow_cars: self.link.cars_in_glow_cadence(),
             streak_rain: count(&|p| matches!(p, Primitive::StreakRain { .. })),
             splash_rain: count(&|p| matches!(p, Primitive::SplashRain { .. })),
             effects: count(&|p| matches!(p, Primitive::QuadEffect { .. })),

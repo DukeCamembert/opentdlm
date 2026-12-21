@@ -5359,20 +5359,21 @@ pub struct VideoDetail {
     pub force_2mb: bool,
     /// *HD Sky* ([`HD_SKY`], improvement): the sky of `sky4.dat`. Off by default (the original).
     pub hd_sky: bool,
-    /// *Car Detail Max* ([`CAR_MAXIMUM`], improvement): cars always at LOD 0. Off by default (the
-    /// original); when on, `values[CAR_DETAIL]` stays *High*.
+    /// *Car Detail Max* ([`CAR_MAXIMUM`], improvement): cars always at LOD 0. On by default; when
+    /// on, `values[CAR_DETAIL]` stays *High* (the original's).
     pub car_maximum: bool,
 }
 
 impl Default for VideoDetail {
     /// The values `FUN_10019140` sets when the structure was not read yet (`+0x18 == 0`):
-    /// everything `1`, except *Car Detail* and a few others.
+    /// everything `1`, except *Car Detail* and a few others. The *Car Detail* line shows *Max* (the
+    /// improvement [`VideoDetail::car_maximum`], on by default).
     fn default() -> Self {
         Self {
             values: [1, 1, 1, 1, 1, 2, 1, 1],
             force_2mb: true,
             hd_sky: false,
-            car_maximum: false,
+            car_maximum: true,
         }
     }
 }
@@ -14791,8 +14792,12 @@ mod tests {
         let mut m = menus();
         m.go_to(VIDEO_DETAIL);
         m.mut_block().selected = 5;
+        // Car Detail (line 5) starts at Max (the improvement, on by default) with the original
+        // field at High (`FUN_10019140`).
+        assert_eq!(m.options.detail.text(5), "Max");
+        assert_eq!(m.options.detail.values[5], 2, "the original field starts High");
+        m.run_step(Input::Left);
         assert_eq!(m.options.detail.text(5), "High");
-        // After High comes Max (improvement), which leaves the original field at High.
         m.run_step(Input::Right);
         assert_eq!(m.options.detail.text(5), "Max");
         assert!(m.options.detail.car_maximum);
@@ -14914,7 +14919,8 @@ mod tests {
         let t = screen_texts(&m);
         assert_eq!(t.len(), 10);
         assert_eq!(t[0], "Bilinear On");
-        assert_eq!(t[5], "Car Detail High");
+        // Max (improvement) starts on.
+        assert_eq!(t[5], "Car Detail Max");
         assert_eq!(t[7], "Track Light All");
         // The *HD Sky* improvement comes before *Back* (item 8 of the original, `DAT_101f26a8`).
         assert_eq!(t[8], "HD Sky Off");
@@ -15016,7 +15022,9 @@ mod tests {
         let d = VideoDetail::default();
         assert_eq!(d.values, [1, 1, 1, 1, 1, 2, 1, 1]);
         assert!(d.force_2mb);
-        assert_eq!(d.text(5), "High");
+        // The original field stays High; the line shows Max (improvement, on by default).
+        assert_eq!(d.text(5), "Max");
+        assert!(d.car_maximum);
         assert_eq!(d.text(7), "All");
     }
 

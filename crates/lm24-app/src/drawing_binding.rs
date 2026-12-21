@@ -621,9 +621,18 @@ pub struct DrawingBinding {
     pub visible: Vec<VisibleObject>,
     /// The car of the `Scene` that each object of the list matches (`None` = none).
     pub object_car: Vec<Option<usize>>,
-    /// `+0x44` of each object of the list (stamp of the last `DrawObjectSprites`; -1 in the
-    /// loader).
+    /// `+0x44` of the list objects that are not cars, by position (stamp of the last
+    /// `DrawObjectSprites`, `0x45faaf`/`0x45fac0`: `= 0x6fd860`; `−1` at restart).
     stamps: Vec<i32>,
+    /// `+0x44` of the object of each `Scene` car (the stamp belongs to the object, not to the list
+    /// position: a car that changes position carries it). No entry = `−1` (`FUN_00420b70` sets
+    /// `+0x44 = −1` on every object, `0x420c20`/`0x420c64`).
+    car_stamps: Vec<i32>,
+    /// The `0x6fd860` the object loop ran with in the last frame.
+    objects_frame: i64,
+    /// The `Scene` cars that are not in the original's visible list this frame (out of view or
+    /// hidden): the loop neither lights them nor stamps their `+0x44`.
+    pub outside_list: Vec<usize>,
     /// `0x6fe17c`.
     pub frame_light: i32,
     /// `0x6c9f54 != 0`.
@@ -682,6 +691,54 @@ impl DrawingBinding {
         }
         self.stamps.resize(self.visible.len(), -1);
         self.visible.len()
+    }
+
+    /// `FUN_00420b70` at restart: `+0x44 = −1` on every object (`0x420c20`/`0x420c64`).
+    pub fn reset_stamps(&mut self) {
+        self.stamps.iter_mut().for_each(|c| *c = -1);
+        self.car_stamps.clear();
+    }
+
+    /// The `Scene` cars of each list object that did step `step` this frame.
+    pub fn cars_with_step(&self, step: ObjectStep) -> Vec<usize> {
+        let mut v: Vec<usize> = self
+            .output
+            .iter()
+            .filter_map(|p| match p {
+                Primitive::StepObject { i, this_step: q } if *q == step => self
+                    .object_car
+                    .get(*i)
+                    .copied()
+                    .flatten()
+                    .filter(|c| !self.outside_list.contains(c)),
+                _ => None,
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The cars whose object passed the glow gate in the last object loop: LOD 0
+    /// (`model+0xe0 == 0`) and the camera one or `(i + 0x6fd860) & 3 == 0` (`0x458ba1..0x458bc6`,
+    /// `0x458c6e..0x458c93`). (The `model+0xb8` of the gate is left to the computation: a car
+    /// without glow faces writes nothing.)
+    pub fn cars_in_glow_cadence(&self) -> Vec<usize> {
+        let f = self.objects_frame;
+        let mut v: Vec<usize> = self
+            .visible
+            .iter()
+            .zip(&self.object_car)
+            .enumerate()
+            .filter(|(i, (o, _))| {
+                o.model_e0 == 0 && (o.is_camera || (*i as i64 + f) & 3 == 0)
+            })
+            .filter_map(|(_, (_, c))| *c)
+            .filter(|c| !self.outside_list.contains(c))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     /// The steps present, in order (without consecutive repetitions).
@@ -794,17 +851,30 @@ impl Drawer for DrawingBinding {
     }
     fn objects(&mut self, frame: i64) {
         self.output.push(Primitive::Objects { frame });
+        self.objects_frame = frame;
         // The visible list: the world objects and, per object, the models.
         self.stamps.resize(self.visible.len(), -1);
+        let outside = |i: usize| {
+            self.object_car
+                .get(i)
+                .copied()
+                .flatten()
+                .is_some_and(|c| self.outside_list.contains(&c))
+        };
+        let stamp = |i: usize, f: i32| match self.object_car.get(i).copied().flatten() {
+            Some(c) => self.car_stamps.get(c).copied().unwrap_or(-1),
+            None => f,
+        };
         let mut world: Vec<WorldObject> = self
             .visible
             .iter()
             .zip(&self.stamps)
-            .map(|(o, &f)| WorldObject {
+            .enumerate()
+            .map(|(i, (o, &f))| WorldObject {
                 is_camera: o.is_camera,
                 model_e0: o.model_e0,
                 lights: o.has_b8,
-                frame: f,
+                frame: stamp(i, f),
                 alpha: o.alpha_f8,
             })
             .collect();
@@ -815,8 +885,20 @@ impl Drawer for DrawingBinding {
             self.blocked_overlay,
             &mut EmitterObject(&mut self.output),
         );
-        for (c, o) in self.stamps.iter_mut().zip(&world) {
-            *c = o.frame;
+        let outside_list: Vec<bool> = (0..world.len()).map(outside).collect();
+        for (i, (c, o)) in self.stamps.iter_mut().zip(&world).enumerate() {
+            if outside_list[i] {
+                continue;
+            }
+            match self.object_car.get(i).copied().flatten() {
+                Some(k) => {
+                    if self.car_stamps.len() <= k {
+                        self.car_stamps.resize(k + 1, -1);
+                    }
+                    self.car_stamps[k] = o.frame;
+                }
+                None => *c = o.frame,
+            }
         }
         for (i, o) in self.visible.iter().enumerate() {
             let mut m = EmitterModel {
@@ -1538,6 +1620,65 @@ mod tests {
             .map(|d| d.geometry.clone())
             .collect();
         assert!(lack.is_empty(), "{lack:?}");
+    }
+
+    /// The body light (the object loop of `RaceRender`, `0x458b66..0x458ca6`): `SetupObjectRender`
+    /// runs with the car's `+0x44` stamp older than `0x6fe17c`, or at LOD 0 on the camera car and 1
+    /// frame in 4 on the others. The stamp belongs to the car, goes back to `−1` at restart
+    /// (`FUN_00420b70`) and a car outside the list does not get it.
+    #[test]
+    fn the_body_light_follows_the_stamp_and_the_cadence() {
+        let scene = scene_with_cars();
+        let data = TrackData::from_track(&track_3x3(), LOD_OMISSO);
+        let mut l = DrawingBinding::new(DrawingConfig::default(), data);
+        l.fill_cars(car_visible(&scene));
+        let cam = camera(0, 0, 4096);
+        let rel = ClockOutput::default();
+        let rg: Vec<Vec<[i32; 4]>> = Vec::new();
+        let mut f = 0i64;
+        let step = |l: &mut DrawingBinding, f: &mut i64| {
+            let mut e = basic_state(&cam, &rel, &rg);
+            e.frame = *f;
+            *f = l.frame(&mut e);
+            (l.cars_with_step(ObjectStep::Setup), l.cars_in_glow_cadence())
+        };
+        // Car 1 far (LOD 1); 0 is the camera one, at LOD 0.
+        l.visible[1].model_e0 = 1;
+        // 1st frame: `−1 < 0x6fe17c = 0`, both are lit.
+        assert_eq!(step(&mut l, &mut f).0, vec![0, 1]);
+        // Then the far one keeps its colour; the camera one is always lit.
+        for _ in 0..6 {
+            let (light, glow) = step(&mut l, &mut f);
+            assert_eq!(light, vec![0]);
+            assert_eq!(glow, vec![0], "no glow outside LOD 0");
+        }
+        // The clock light changes (`0x6fe17c = 0x6fd860`): the far one is lit once.
+        l.frame_light = f as i32;
+        assert_eq!(step(&mut l, &mut f).0, vec![0, 1]);
+        assert_eq!(step(&mut l, &mut f).0, vec![0]);
+        // Outside the list it is neither lit nor stamped: when it comes back, it is lit.
+        l.outside_list = vec![1];
+        l.frame_light = f as i32;
+        assert_eq!(step(&mut l, &mut f).0, vec![0]);
+        l.outside_list.clear();
+        assert_eq!(step(&mut l, &mut f).0, vec![0, 1]);
+        // Restart: `0x6fd860 = 0`, `+0x44 = −1`, `0x6fe17c = 0`.
+        f = 0;
+        l.frame_light = 0;
+        l.reset_stamps();
+        assert_eq!(step(&mut l, &mut f).0, vec![0, 1]);
+        // At LOD 0, off the camera: 1 frame in 4, by list position (`(1 + f) & 3 == 0`).
+        l.visible[1].model_e0 = 0;
+        let mut times = Vec::new();
+        for _ in 0..8 {
+            let before = f;
+            let (light, glow) = step(&mut l, &mut f);
+            assert_eq!(light.contains(&1), glow.contains(&1));
+            if light.contains(&1) {
+                times.push(before);
+            }
+        }
+        assert_eq!(times, vec![3, 7]);
     }
 
     fn scene_with_cars() -> Scene {

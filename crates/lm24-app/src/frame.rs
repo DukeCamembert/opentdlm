@@ -1586,6 +1586,8 @@ pub struct Clock {
     pub flicker_frames: i32,
     pub force: bool,
     pub force_colors: bool,
+    /// `0x6fe17c`: the `0x6fd860` of the last colour recomputation. The object loop of `RaceRender`
+    /// relights every object whose `+0x44` stamp is older.
     pub last_frame: i32,
     /// They persist between recomputations (0x4a92b0, 0x6fd79c).
     pub factor: f32,
@@ -1653,7 +1655,8 @@ pub struct ClockInput {
     pub visible_fog: bool,
     /// Slot 5 of the `.coN` (dword 0x70fbb4); index A is `floor(slot5*4096/360) & 0xfff`.
     pub slot5: i32,
-    /// 0x6fe17c: current frame.
+    /// `0x6fd860` (the drawing frames): with the colour recomputation it goes to `0x6fe17c`
+    /// (`0x466d05`/`0x466d5d`), [`Clock::last_frame`].
     pub frame: i32,
     /// Bases of the sun (slots 7/8/9: 0x70fbbc/c0/c4) -> 0x6fd8f8/8fe/904 (16 bits, <<6).
     pub base_sky: [i32; 3],

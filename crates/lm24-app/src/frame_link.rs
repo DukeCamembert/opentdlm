@@ -465,7 +465,7 @@ impl FrameBinding {
             fog_on,
             visible_fog,
             has_car,
-            frame: counter,
+            // `frame` = `0x6fd860` (`0x466d05`), which the caller puts in `self.input.frame`.
             ..self.input
         };
         self.clock

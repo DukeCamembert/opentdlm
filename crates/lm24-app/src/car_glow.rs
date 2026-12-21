@@ -127,6 +127,8 @@ pub struct CarsGlow {
     pub meshes: Vec<Handle<Mesh>>,
     pub frame: u64,
     logged: bool,
+    /// The [`crate::drawing_bevy::FrameDrawing::drawings`] of the last pass.
+    seen_drawing: u64,
 }
 
 /// Marks the glow mesh `i` (position in the list; the car is [`CarsGlow::indices`]).
@@ -227,6 +229,7 @@ pub fn mount(
         meshes: mesh_list,
         frame: 0,
         logged: false,
+        seen_drawing: 0,
     });
     out
 }
@@ -265,6 +268,15 @@ pub fn update_glow(
     ];
     let view = ReflectionView::new(cam.translation().to_array(), lines, glow.slots);
     let f = glow.frame;
+    // The cars the object loop of this frame's drawing asked to recompute (`i` = the position in
+    // the visible list, `(i + 0x6fd860) & 3 == 0`); without a new drawing, the rule by car number.
+    let glow_cars = drawing
+        .as_deref()
+        .filter(|d| d.drawings != glow.seen_drawing)
+        .map(|d| d.last.glow_cars.clone());
+    if let Some(d) = drawing.as_deref() {
+        glow.seen_drawing = d.drawings;
+    }
     let mut written = 0usize;
     let mut cars = cars;
     for (b, t, mut vis) in &mut cars {
@@ -278,7 +290,11 @@ pub fn update_glow(
         if *vis != target {
             *vis = target;
         }
-        if !on || (n != 0 && (n as u64 + f) & 3 != 0) {
+        let compute = match &glow_cars {
+            Some(v) => v.contains(&n),
+            None => n == 0 || (n as u64 + f) & 3 == 0,
+        };
+        if !on || !compute {
             continue;
         }
         // `obj+0xf8` by region (`SetupObjectRender`): `>> 2` under the bridges.

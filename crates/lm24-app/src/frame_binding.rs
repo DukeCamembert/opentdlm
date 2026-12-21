@@ -552,6 +552,9 @@ impl<'a> AppEffects<'a> {
     fn restart(&mut self) {
         self.output.restarted = true;
         self.drawing.frame_link.restart_step(self.race);
+        // `FUN_004668a0`: `0x6fd860 = 0`; `FUN_00420b70` sets the `+0x44` of every object to `−1`.
+        self.drawing.frame = self.drawing.frame_link.restart.drawing_frames;
+        self.drawing.link.reset_stamps();
         // `FUN_0040ce60` (`4ad850/4ad84c = 0`) e o `FUN_00423450` (`4a8098 = 0`).
         self.drawing.demo.from_session();
         // `FUN_004235d0` (inside `FUN_00420940`): the opening of the mode runs again.
@@ -684,6 +687,8 @@ impl FrameEffects for AppEffects<'_> {
         match address {
             f::CLOCK => {
                 let n = self.drawing.frame_link.frames;
+                // The `0x6fd860` that the colour recomputation stores in `0x6fe17c`.
+                self.drawing.frame_link.input.frame = self.drawing.frame as i32;
                 let r = self.drawing.frame_link.clock_step(n, true);
                 // `0x4bcf64` already moved in this frame's `FrameCount` (with the gates of
                 // `0x450eae`); here it is only read. Before, it moved here ignoring the pause.

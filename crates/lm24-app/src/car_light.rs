@@ -36,6 +36,8 @@ pub struct CarsLight {
     /// rewritten when they change).
     last: Vec<Option<(u32, [i16; 9], HeadlightInObject)>>,
     logged: bool,
+    /// The [`crate::drawing_bevy::FrameDrawing::drawings`] of the last pass.
+    seen_drawing: u64,
 }
 
 impl CarsLight {
@@ -49,6 +51,7 @@ impl CarsLight {
             wheels: Vec::new(),
             last: Vec::new(),
             logged: false,
+            seen_drawing: 0,
         }
     }
 }
@@ -207,9 +210,23 @@ pub fn relight_cars(
             }
         })
         .collect();
+    // The cars the object loop lit in this frame's drawing (`None` = no new drawing, e.g. the name
+    // screen: all are relit). The loop (`RaceRender` `0x458b66..0x458ca6`) runs `SetupObjectRender`
+    // when the object's `+0x44` stamp is older than `0x6fe17c` or, only at LOD 0, on the camera car
+    // and 1 frame in 4 on the others; a far car keeps its last colour until the clock light changes.
+    let light_cars = drawing
+        .as_ref()
+        .filter(|d| d.drawings != l.seen_drawing)
+        .map(|d| d.last.light_cars.clone());
+    if let Some(d) = drawing.as_ref() {
+        l.seen_drawing = d.drawings;
+    }
     let mut tables: Vec<Option<Vec<[u8; 3]>>> = vec![None; n];
     for (i, t) in tables.iter_mut().enumerate() {
         if drawing.as_ref().is_some_and(|d| i != 0 && d.not_if_draws(i)) {
+            continue;
+        }
+        if light_cars.as_ref().is_some_and(|v| !v.contains(&i)) {
             continue;
         }
         let (car, in_world) = if i == 0 {

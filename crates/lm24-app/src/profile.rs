@@ -531,8 +531,13 @@ mod tests {
     #[test]
     fn car_detail_max_is_read_from_improvements_ini() {
         let mut m = Menus::new();
-        assert!(!m.options.detail.car_maximum, "off by default (the original)");
+        assert!(m.options.detail.car_maximum, "on by default");
+        // Without the key (an older improvements ini) Max stays, even with lemans.ini at Low.
         m.options.detail.values[frontend::CAR_DETAIL] = 0;
+        apply_improvements(&mut m, "hd_sky=no\r\n");
+        assert_eq!(m.options.detail.text(frontend::CAR_DETAIL), "Max");
+        apply_improvements(&mut m, "car_detail_max=no\r\n");
+        assert_eq!(m.options.detail.text(frontend::CAR_DETAIL), "Low");
         apply_improvements(&mut m, "car_detail_max=yes\r\n");
         assert_eq!(m.options.detail.text(frontend::CAR_DETAIL), "Max");
         assert_eq!(m.options.detail.values[frontend::CAR_DETAIL], 2, "lemans.ini stays High");
@@ -582,6 +587,7 @@ mod tests {
         m.options.sound.cd_reader = Some("J:".into());
         m.options.sound.music_pause = false;
         m.options.detail.values[5] = 0; // Car Detail Low
+        m.options.detail.car_maximum = false; // (Max starts on)
         m.options.detail.values[7] = 0; // Track Light Single
         m.options.detail.force_2mb = false;
         m.options.mode = 3;

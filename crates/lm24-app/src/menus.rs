@@ -5939,7 +5939,9 @@ fn menu_race(root: &Path, choice: &Choice) -> usize {
         .clamp(1, 32);
     // The frontend's grid (Practice only has the player); `LM24_AI_CARS` only applies to the
     // shortcut.
-    let grid = crate::race::choice_grid(root, choice.grid.as_ref(), how_many);
+    let mut grid = crate::race::choice_grid(root, choice.grid.as_ref(), how_many);
+    // The race options reach the load (the mode variant and the pits before the settling).
+    grid.race_options = Some(choice.race_options);
     let how_many = grid.n as usize;
     let mut race = crate::race::Race::from_grid_world(
         &world,
@@ -5948,9 +5950,6 @@ fn menu_race(root: &Path, choice: &Choice) -> usize {
         &grid,
         choice.duration,
     );
-    race.player.set_race_options(choice.race_options);
-    // `FUN_004235d0` `0x423874`: with Pits On, the start from the pits (the player's box 0).
-    race.pits_in_load();
     // The race starts with the grid held; this run only checks that the car moves, so it is
     // released.
     race.release_start();

@@ -9,7 +9,6 @@ use crate::race::Race;
 use crate::frame_link::FrameBinding;
 use crate::branches::*;
 use bevy::prelude::*;
-use lm24_engine::particles::{Random as RandomEngine, Generator};
 use std::path::PathBuf;
 
 // ---- race data ----
@@ -771,16 +770,20 @@ impl BranchesInRace {
         self.recording_rec = Some(profile);
     }
 
-    /// Session init of the headlights: `car+0x21c8 = RandModulo(30)+30` per car (player first).
-    pub fn start_headlights(&mut self, inputs: HeadlightInputs, n: usize, rng: &mut Generator) {
-        let mut r = |m: i32| RandomEngine::rand_module(rng, m);
-        self.replay_effects.headlights = Some(HeadlightState::new(inputs, n, &mut r));
+    /// The headlights of each car (index 0 = player), with the `car+0x21c8` that the mode variant
+    /// drew ([`crate::race::Race::headlight_hysteresis`]).
+    pub fn start_headlights(&mut self, inputs: HeadlightInputs, hysteresis: Vec<i32>) {
+        self.replay_effects.headlights = Some(HeadlightState::new(inputs, hysteresis));
     }
 
-    /// Refreshes the inputs of the headlights (the light `0x6fd79c` changes with the clock).
-    pub fn update_headlights(&mut self, inputs: HeadlightInputs) {
+    /// Refreshes the inputs of the headlights (the light `0x6fd79c` changes with the clock) and
+    /// the `car+0x21c8` (the restart draws it again in the mode variant).
+    pub fn update_headlights(&mut self, inputs: HeadlightInputs, hysteresis: &[i32]) {
         if let Some(f) = self.replay_effects.headlights.as_mut() {
             f.inputs = inputs;
+            if f.hysteresis.len() == hysteresis.len() {
+                f.hysteresis.copy_from_slice(hysteresis);
+            }
         }
     }
 
@@ -1210,12 +1213,6 @@ pub fn environment_light(base: i32, time_0x6eae00: i32) -> i32 {
     v.max(4)
 }
 
-/// Hysteresis of the AI (`car+0x21c8`): `RandModulo(30) + 30` (30..59), per car, in the session
-/// init.
-pub fn ai_hysteresis(rand_module: &mut impl FnMut(i32) -> i32) -> i32 {
-    rand_module(30) + 30
-}
-
 /// Values of `FUN_00465710(code)` (only with `0x6eae08 == 0`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeWeather {
@@ -1449,16 +1446,12 @@ impl HeadlightState {
         self.player_step();
         self.step_ai();
     }
-    /// Session init: draws the hysteresis of each of the `n` cars (player first).
-    pub fn new(
-        inputs: HeadlightInputs,
-        n: usize,
-        rand_module: &mut impl FnMut(i32) -> i32,
-    ) -> Self {
+    /// The headlights off for each car, with each one's `car+0x21c8` (player first).
+    pub fn new(inputs: HeadlightInputs, hysteresis: Vec<i32>) -> Self {
         Self {
             inputs,
-            cars: vec![CarHeadlight::default(); n],
-            hysteresis: (0..n).map(|_| ai_hysteresis(rand_module)).collect(),
+            cars: vec![CarHeadlight::default(); hysteresis.len()],
+            hysteresis,
             lights_before: false,
         }
     }
@@ -1762,12 +1755,8 @@ mod tests {
     }
 
     #[test]
-    fn int04_hysteresis_30_59_is_headlight_state() {
-        let mut g = lm24_engine::particles::Generator::with_state(12345);
-        let mut r = |n: i32| lm24_engine::particles::Random::rand_module(&mut g, n);
-        let mut f = HeadlightState::new(ent(20), 4, &mut r);
-        assert!(f.hysteresis.iter().all(|h| (30..60).contains(h)));
-        f.hysteresis = vec![0, 30, 59, 10];
+    fn int04_hysteresis_and_headlight_state() {
+        let mut f = HeadlightState::new(ent(20), vec![0, 30, 59, 10]);
         f.step_ai();
         assert_eq!(f.cars[0], CarHeadlight::default());
         assert_eq!(
@@ -1797,8 +1786,7 @@ mod tests {
 
     #[test]
     fn lights_key_alternates_player_headlight_in_flank() {
-        let mut r = |_n: i32| 0;
-        let mut f = HeadlightState::new(ent(0x1f), 2, &mut r);
+        let mut f = HeadlightState::new(ent(0x1f), vec![30, 30]);
         f.player_step();
         assert!(!f.cars[0].on);
         assert!(f.lights_key(true));
@@ -1831,8 +1819,7 @@ mod tests {
         let mut fx = EffectsRealReplay::default();
         fx.callback_6c15d0();
         assert!(fx.headlights.is_none());
-        let mut r = |_n: i32| 0;
-        fx.headlights = Some(HeadlightState::new(ent(0), 2, &mut r));
+        fx.headlights = Some(HeadlightState::new(ent(0), vec![30, 30]));
         fx.callback_6c15d0();
         fx.callback_4bc7dc();
         let f = fx.headlights.unwrap();
@@ -1840,21 +1827,17 @@ mod tests {
     }
 
     #[test]
-    fn int04_starts_headlights_draws_30_59_per_car_with_game_rng() {
+    fn int04_start_headlights_keeps_variant_hysteresis_and_refresh_replaces_it() {
         let mut r = BranchesInRace::new();
-        let mut g = Generator::with_state(777);
-        let mut g2 = g.clone();
-        r.start_headlights(ent(100), 5, &mut g);
+        r.start_headlights(ent(100), vec![0, 31, 45, 59, 30]);
         let f = r.replay_effects.headlights.as_ref().unwrap();
         assert_eq!(f.cars.len(), 5);
-        assert!(f.hysteresis.iter().all(|h| (30..60).contains(h)));
-        let expected: Vec<i32> = (0..5)
-            .map(|_| RandomEngine::rand_module(&mut g2, 30) + 30)
-            .collect();
-        assert_eq!(f.hysteresis, expected);
-        assert_eq!(g, g2, "the RNG advanced exactly 5 draws");
+        assert_eq!(f.hysteresis, vec![0, 31, 45, 59, 30]);
         assert_eq!(r.car_headlight(0), Some(CarHeadlight::default()));
         assert_eq!(r.car_headlight(9), None);
+        // The restart draws again in the variant: the frame refresh brings the new ones.
+        r.update_headlights(ent(100), &[0, 40, 41, 42, 43]);
+        assert_eq!(r.replay_effects.headlights.as_ref().unwrap().hysteresis, vec![0, 40, 41, 42, 43]);
     }
 
     #[test]
@@ -1935,8 +1918,7 @@ mod tests {
     #[test]
     fn race_int04_state_3_lights_player_headlights_and_from_ai() {
         let mut r = BranchesInRace::new();
-        let mut g = Generator::with_state(1);
-        r.start_headlights(ent(10), 3, &mut g);
+        r.start_headlights(ent(10), vec![0, 30, 30]);
         r.replays.race_state = 3;
         replays_step(&mut r.replays, &mut r.replay_car, &mut r.replay_effects);
         for i in 0..3 {
@@ -1948,7 +1930,7 @@ mod tests {
                 })
             );
         }
-        r.update_headlights(ent(200));
+        r.update_headlights(ent(200), &[0, 30, 30]);
         r.replays.race_state = 3;
         replays_step(&mut r.replays, &mut r.replay_car, &mut r.replay_effects);
         for i in 0..3 {
@@ -1959,8 +1941,7 @@ mod tests {
     #[test]
     fn intro_int04_prologue_puts_headlights_and_returns_state() {
         let mut r = BranchesInRace::new();
-        let mut g = Generator::with_state(1);
-        r.start_headlights(ent(5), 3, &mut g);
+        r.start_headlights(ent(5), vec![0, 30, 30]);
         let mut fx = EffectsIntro2Real {
             prologues: 0,
             headlights: r.replay_effects.headlights.take(),

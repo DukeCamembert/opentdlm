@@ -263,6 +263,11 @@ pub struct SessionGrid {
     /// No player car (kind 8, the demonstration): `FUN_004235d0` sets `DAT_004bd988 = 0` and every
     /// car is driven by the AI.
     pub without_player: bool,
+    /// The frontend race options (`DAT_006eac28` Pits, `DAT_006eae10` Pro, …). With them, the load
+    /// puts them on the player and runs the mode variant (`FUN_00424350`, `+0x1ec0` and
+    /// `FUN_00425da0`) before the settling, as `FUN_004235d0` does. `None` in the tests, which set
+    /// them afterwards ([`Race::pits_in_load`]).
+    pub race_options: Option<crate::simulation::RaceOptions>,
 }
 
 impl SessionGrid {
@@ -285,6 +290,7 @@ impl SessionGrid {
             test_car_20c78: false,
             targets_20a0c: lm24_engine::frontend::START_TARGETS,
             without_player: false,
+            race_options: None,
         }
     }
 
@@ -318,6 +324,7 @@ impl SessionGrid {
             test_car_20c78: g.test_car_20c78,
             targets_20a0c: g.targets_20a0c,
             without_player: false,
+            race_options: None,
         })
     }
 
@@ -342,6 +349,7 @@ impl SessionGrid {
             test_car_20c78: g.test_car_20c78,
             targets_20a0c: g.targets_20a0c,
             without_player: true,
+            race_options: None,
         })
     }
 }
@@ -1191,6 +1199,9 @@ pub struct Race {
     pub radio: crate::simulation_step::RadioState,
     /// The raw `DAT_006ea98c` of the menu ([`SessionGrid::session_kind`]), compared by the radio.
     pub kind_raw_session: i32,
+    /// The `car+0x21c8` of each opponent (in `ai` order): `RandModulo(30) + 30`, drawn in the mode
+    /// variant ([`crate::ai_body::variant_hysteresis`]). The AI headlights read it.
+    pub hysteresis_21c8: Vec<i32>,
     /// The player's `+0x2144` (the grid slot, [`SessionGrid::player_slot`]; `None` = 0).
     pub player_2144_slot: i32,
     /// `DAT_006c15c4`, the formation lap of the 24 Hours: `FUN_00426d20` (the kind 5 variant,
@@ -1525,6 +1536,7 @@ impl Race {
             arrival: EngineArrival::default(),
             radio: Default::default(),
             kind_raw_session: grid.session_kind,
+            hysteresis_21c8: Vec::new(),
             player_2144_slot: grid.player_slot.unwrap_or(0),
             dat_6c15c4: false,
             ffb_on: false,
@@ -2167,6 +2179,10 @@ impl Race {
                     _ => SEVERITY_LEVEL_MAX,
                 };
             }
+            // The frontend options are already in `DAT_006eac28/eae10` when `FUN_004235d0` runs.
+            if let Some(o) = grid.race_options {
+                c.player.set_race_options(o);
+            }
             crate::ai_body::turn_on(&mut c, hour, rain);
         }
         // The session kind of the menu (`DAT_006ea98c`), set before the settling, which reads it.
@@ -2194,6 +2210,12 @@ impl Race {
             );
         }
         println!("race: session kind {} (DAT_006ea98c = {})", grid.session_kind, c.session.dat_6ea98c);
+        // `FUN_004235d0`: the mode variant (`+0x1ec0` and `FUN_00425da0` of 9/10/11) and the
+        // `FUN_00424350` of `0x423874` run before the 61 settling steps and the race tyres
+        // (`0x423f61`), so the draws come out in this order.
+        if grid.race_options.is_some() {
+            c.pits_in_load();
+        }
         // The grid is held until the signal (the game's `DAT_006c15dc = 0`).
         c.brake_grid();
         c.start_height();
@@ -2466,6 +2488,16 @@ impl Race {
         self.brake_grid();
         self.start_height();
         self.settle_grid();
+    }
+
+    /// The `car+0x21c8` of each car for the headlights (index 0 = the player, who neither draws
+    /// nor reads it; then the opponents in `ai` order, [`Self::hysteresis_21c8`]).
+    pub fn headlight_hysteresis(&self) -> Vec<i32> {
+        let mut h = vec![0; 1 + self.ai.len()];
+        for (d, &v) in h[1..].iter_mut().zip(&self.hysteresis_21c8) {
+            *d = v;
+        }
+        h
     }
 
     /// `FUN_0047a3f0` (`0x47a405..0x47a432`) on `+0x550`, for each car of table `DAT_004bd410`.
@@ -6358,6 +6390,71 @@ QUALIFY 2 300 3 3
         }
     }
 
+    /// The 1st loop of the mode variant draws each opponent's `+0x21c8` (`RandModulo(30) + 30`,
+    /// from the race `RandModulo`) before the tyre draw of `FUN_00420fa0`. In modes 0 and 1,
+    /// `FUN_00420fa0` also runs in that loop (one extra draw per car); in 8 it runs only there.
+    #[test]
+    fn variant_draws_21c8_before_the_420fa0_tyres() {
+        use lm24_engine::particles::Random;
+        for kind in [3, 1, 8] {
+            let Some(mut c) = real_race(4) else {
+                println!("[skip] no game installation");
+                return;
+            };
+            c.kind_raw_session = kind;
+            c.smoke.rng = Generator::with_state(4242);
+            let mut g = Generator::with_state(4242);
+            let n = c.ai.len();
+            assert_eq!(crate::ai_body::turn_on(&mut c, 0, Some(3)), n);
+            let mut expected = Vec::new();
+            for _ in 0..n {
+                expected.push(g.rand_module(30) + 30);
+                if matches!(kind, 1 | 8) {
+                    g.rand_module(100);
+                }
+            }
+            if kind != 8 {
+                for _ in 0..n {
+                    g.rand_module(100);
+                }
+            }
+            assert_eq!(c.hysteresis_21c8, expected, "kind {kind}");
+            assert!(expected.iter().all(|h| (30..60).contains(h)));
+            assert_eq!(c.smoke.rng, g, "kind {kind}: the draws in this order and none more");
+            let f = c.headlight_hysteresis();
+            assert_eq!((f[0], &f[1..]), (0, &expected[..]), "the player does not draw");
+        }
+    }
+
+    /// With the race options on the grid, the load runs `FUN_00425da0` of 9/10/11 before the
+    /// settling (`FUN_004235d0` calls the variant before the 61 steps and the race tyres), so the
+    /// pole already exists when `from_grid_world` returns.
+    #[test]
+    fn load_with_options_runs_425da0_before_settling() {
+        let root = lm24_core::game_dir::root();
+        if !lm24_core::game_dir::exists(&root) {
+            return;
+        }
+        let Ok(world) = lm24_engine::world::World::from_install_with_index(&root, 2, Some(4)) else {
+            return;
+        };
+        let quali = FrontendGrid { session_kind: 9, ..cup_grid() };
+        let mut grid = SessionGrid::from_frontend(&quali, &ls_car_ids(&root)).unwrap();
+        grid.race_options = Some(crate::simulation::RaceOptions::default());
+        let c = Race::from_grid_world(
+            &world,
+            &root,
+            "LMCAR02",
+            &grid,
+            lm24_engine::frontend::RaceDuration::WithoutLimit,
+        );
+        if c.ai.is_empty() {
+            return;
+        }
+        assert!(c.qualifying_pole.is_some(), "FUN_00425da0 already ran inside the load");
+        assert_eq!(c.hysteresis_21c8.len(), c.ai.len());
+    }
+
     #[test]
     fn session_9_puts_qualifying_times_and_restart_accumulates() {
         let root = lm24_core::game_dir::root();
@@ -7349,6 +7446,7 @@ QUALIFY 2 300 3 3
             test_car_20c78: false,
             targets_20a0c: lm24_engine::frontend::START_TARGETS,
             without_player: true,
+            race_options: None,
         };
         let mut c = Race::from_grid_pieces(
             synthetic_ground(),

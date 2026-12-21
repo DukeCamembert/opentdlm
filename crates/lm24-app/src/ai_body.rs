@@ -368,6 +368,17 @@ fn mount(race: &mut crate::race::Race, weather: TireWeather) -> usize {
         geometry: &geometry,
         adjustment: adjustment.as_ref(),
     };
+    let fields10: Vec<i32> = race
+        .ai
+        .iter()
+        .map(|c| {
+            c.pieces
+                .as_ref()
+                .and_then(|p| Some((p.fields?, p.geometry?)))
+                .map_or(fields[10], |(k, _)| k[10])
+        })
+        .collect();
+    let variant_modes = variant_hysteresis(race, weather, &fields10);
     let mut n = 0;
     for i in 0..race.ai.len() {
         // The sources of the opponent's own model (its `.car`, engine and geometry).
@@ -375,8 +386,10 @@ fn mount(race: &mut crate::race::Race, weather: TireWeather) -> usize {
         let own = pieces
             .as_deref()
             .and_then(|p| Some((p.fields?, p.geometry?, p)));
-        let field10 = own.as_ref().map_or(fields[10], |(c, _, _)| c[10]);
-        let mode = draw_mode(race, weather, field10);
+        let mode = match variant_modes[i] {
+            Some(m) => m,
+            None => draw_mode(race, weather, fields10[i]),
+        };
         // `FUN_00420fa0`: `+0x2090 = 0x1000000`; `FUN_00435900` only raises it.
         let body = match &own {
             Some((c, g, p)) => start_car_ai(
@@ -400,6 +413,40 @@ fn mount(race: &mut crate::race::Race, weather: TireWeather) -> usize {
         n += 1;
     }
     n
+}
+
+/// The 1st loop of the mode variant (`FUN_004235d0` `0x423776..0x423838`): in each slot of table
+/// `DAT_004bd410` with an opponent (`+0x21cc = 0xff`), `+0x21c8 = RandModulo(30) + 30`, from the
+/// race `RandModulo` (`0x6f239c`), before the `FUN_00420fa0` loop of each car. The player
+/// (`+0x21cc = 0`) does not draw. The variants differ in what follows in the same loop:
+/// - 0 (`FUN_00425b50`) and 1 (`FUN_00427660`): also `FUN_00420fa0` (`0x425c7d`, `0x42779d`), whose
+///   tyre draw is lost, because the 2nd loop repeats it;
+/// - 8 (`FUN_00423450`, `0x423549`): `FUN_00420fa0` only in this loop, so the tyre draw that stays
+///   is this one (returned here);
+/// - 2, 3, 4, 5, 9, 10, 11 (`FUN_00427200`, `00426fa0`, `00426ad0`, `00426d20`, `00426240`,
+///   `004264c0`, `004267c0`): only `+0x21c8`.
+///
+/// The table order is that of `ai` (the player sits in the middle without changing the order of
+/// the opponents). Both the load and the restart go through here.
+pub fn variant_hysteresis(
+    race: &mut crate::race::Race,
+    weather: TireWeather,
+    fields10: &[i32],
+) -> Vec<Option<i32>> {
+    use lm24_engine::particles::Random;
+    let kind = race.kind_raw_session;
+    let mut modes = vec![None; race.ai.len()];
+    race.hysteresis_21c8 = vec![0; race.ai.len()];
+    for i in 0..race.ai.len() {
+        race.hysteresis_21c8[i] = race.smoke.rng.rand_module(30) + 30;
+        if matches!(kind, 0 | 1 | 8) {
+            let m = draw_mode(race, weather, fields10[i]);
+            if kind == 8 {
+                modes[i] = Some(m);
+            }
+        }
+    }
+    modes
 }
 
 /// `FUN_00420fa0`: `+0x2090 = 0x1000000`.

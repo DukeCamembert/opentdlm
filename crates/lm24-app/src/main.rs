@@ -742,7 +742,11 @@ fn mount_scene(
         .clamp(1, 32);
     // A single construction (the same as the headless one): `Race::from_world` builds the player,
     // the AI and the ground.
-    let grid = race::choice_grid(&game.runtime.root, choice.grid.as_ref(), how_many);
+    let mut grid =
+        race::choice_grid(&game.runtime.root, choice.grid.as_ref(), how_many);
+    // Pits/pro/Tyres/fuel of the front end (shortcut = Pits Off): they reach the load, which runs
+    // the mode variant and the start from the pits with them before the settling.
+    grid.race_options = Some(choice.race_options);
     let mut race = race::Race::from_grid_world(
         &world,
         &game.runtime.root,
@@ -752,10 +756,6 @@ fn mount_scene(
     );
     // The gearbox of the menu (automatic = option 0) reaches the player.
     race.player.input.automatic = choice.automatic;
-    // Pits/pro/Tyres/fuel of the front end (shortcut = Pits Off).
-    race.player.set_race_options(choice.race_options);
-    // `FUN_004235d0` `0x423874`: with Pits On, the start from the boxes (box 0 of the player).
-    race.pits_in_load();
     // The `spot` above came from the cameras of the `.ls` (TV cameras). The real start is that of
     // the grid.
     spot = Vec3::from(race.start_positions()[0]);

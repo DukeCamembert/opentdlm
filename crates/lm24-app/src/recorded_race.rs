@@ -400,18 +400,17 @@ mod tests {
             hour_and_scale: [0xc4e0, 0, 0],
             weather_20e4c: 0,
         };
-        let g = SessionGrid::from_frontend(&g, &ls_car_ids(&root))?;
-        let mut c = Race::from_grid_world(
+        let mut g = SessionGrid::from_frontend(&g, &ls_car_ids(&root))?;
+        let mut o = crate::simulation::RaceOptions::default();
+        (o.pits_on, o.pro) = (true, true);
+        g.race_options = Some(o);
+        let c = Race::from_grid_world(
             &world,
             &root,
             "LMCAR02",
             &g,
             lm24_engine::frontend::RaceDuration::WithoutLimit,
         );
-        let mut o = c.player.race_options;
-        (o.pits_on, o.pro) = (true, true);
-        c.player.set_race_options(o);
-        c.pits_in_load();
         Some(c)
     }
 

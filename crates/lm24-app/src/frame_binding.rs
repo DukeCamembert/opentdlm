@@ -649,7 +649,8 @@ impl FrameEffects for AppEffects<'_> {
                 // The light `0x6fd79c` and the weather change with the clock: the headlights read
                 // them from here.
                 let e = lr::frame_inputs(&self.drawing.frame_link);
-                self.branches.update_headlights(e);
+                let h = self.race.headlight_hysteresis();
+                self.branches.update_headlights(e, &h);
             }
             f::RESTART => self.restart(),
             // The original separates the change (`0x48f5c0`) from the interpolation (`0x48f9c0`);
@@ -1864,9 +1865,9 @@ pub(crate) fn frame_system(
             0
         };
         new.start(s, opening);
-        // Session init: `car+0x21c8 = RandModulo(30)+30` per car (player + AI), RNG `0x6f239c`.
+        // Each opponent's `car+0x21c8` comes from the mode variant (the race load).
         let e = lr::frame_inputs(&drawing.frame_link);
-        new.start_headlights(e, 1 + race.ai.len(), &mut drawing.frame_link.rng);
+        new.start_headlights(e, race.headlight_hysteresis());
         if let Some(p) = r.race_event.as_deref_mut() {
             let resume = p.resume.take();
             new.race_event = Some(p.clone());
@@ -2645,9 +2646,8 @@ mod tests {
     fn lights_key_does_not_alternate_headlight_in_pause() {
         use lm24_data::keydll::KEYBOARD_DEFAULTS as K;
         let mut m = world();
-        let mut rng = lm24_engine::particles::Generator::with_state(1);
-        let n = 1 + m.race.ai.len();
-        m.branches.start_headlights(lr::frame_inputs(&m.drawing.frame_link), n, &mut rng);
+        let h = m.race.headlight_hysteresis();
+        m.branches.start_headlights(lr::frame_inputs(&m.drawing.frame_link), h);
         let on = |m: &World| m.branches.car_headlight(0).unwrap().on;
         let before = on(&m);
         let with_key = |m: &mut World, pressed: bool, pause: bool| {

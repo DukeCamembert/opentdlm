@@ -45,6 +45,8 @@ mod name_showcase;
 mod video_player;
 
 mod race_constants;
+/// The FPS counter (F12; `LM24_FPS=1`). See [`fps_counter`].
+mod fps_counter;
 mod drawing_bevy;
 mod race_drawing;
 mod screen_1_5;
@@ -447,6 +449,7 @@ fn main() {
     app.insert_resource(steering_wheel::SteeringWheelOn::open());
     loading::log(&mut app);
     race_intro::log(&mut app);
+    fps_counter::register(&mut app);
     // The introduction of the start (only in the normal start; `LM24_NO_INTRO=1` skips it).
     if introduction::requested(std::env::var("LM24_NO_INTRO").ok().as_deref(), shortcut) {
         let root = app.world().resource::<Game>().runtime.root.clone();

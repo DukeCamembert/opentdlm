@@ -116,6 +116,10 @@ game's six languages (English, French, German, Spanish, Italian, Portuguese).
 - **Menu timing.** List scrolling, sliding boxes and menu timers keep the original's pace at any
   frame rate. The original's arithmetic breaks above 1000 fps, so it needs a frame-rate cap; Open
   TDLM does not.
+- **FPS counter.** F12 shows and hides the frames drawn per second and, during a race, the race
+  steps per second in the top-right corner. 30 steps per second is real time; below that the
+  computer cannot keep up and the race slows down. `LM24_FPS=1` starts with it shown, and every
+  5 s a `fps:` line goes to the log.
 - **Saves** live in `%LOCALAPPDATA%` instead of the game folder.
 
 ## Building from source

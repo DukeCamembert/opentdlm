@@ -39,6 +39,8 @@ pub struct FixedStepper {
     step: f32,
     accumulator: f32,
     max_steps: u32,
+    /// Steps run since this stepper was created (for the FPS counter).
+    total: u64,
 }
 
 impl Default for FixedStepper {
@@ -55,6 +57,7 @@ impl FixedStepper {
             step: SIM_STEP,
             accumulator: 0.0,
             max_steps: 8,
+            total: 0,
         }
     }
 
@@ -71,6 +74,11 @@ impl FixedStepper {
     /// Fraction (`0.0..1.0`) of the current step already elapsed, to interpolate when drawing.
     pub fn alpha(&self) -> f32 {
         (self.accumulator / self.step).clamp(0.0, 1.0)
+    }
+
+    /// How many steps have run since this clock was created (the FPS counter reads it).
+    pub fn total_steps(&self) -> u64 {
+        self.total
     }
 
     /// Advances the clock by the real time elapsed and returns how many physics steps must run
@@ -92,6 +100,7 @@ impl FixedStepper {
             self.accumulator -= self.step;
             steps += 1;
         }
+        self.total += u64::from(steps);
         // If more than a whole frame of steps is still left, drop the excess: losing simulation
         // time is better than freezing the game.
         let cap = self.step * self.max_steps as f32;

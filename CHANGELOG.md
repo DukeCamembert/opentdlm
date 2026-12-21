@@ -13,6 +13,9 @@ the release notes. The same history is on the [wiki](https://github.com/DukeCame
 - **Car Detail Max.** Car Detail gets a fourth value after High, on by default. With Max the cars
   are always drawn with their finest model, with shadow and glow, at any distance. Low, Medium and
   High behave as in the original (see below).
+- **FPS counter.** F12 shows the frames drawn per second and, during a race, the race steps per
+  second (30 = real time). `LM24_FPS=1` starts with it shown; every 5 s a `fps:` line goes to the
+  log.
 
 ### Fixes
 

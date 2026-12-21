@@ -233,15 +233,19 @@ pub fn update_glow(
     camera: Query<&GlobalTransform, With<Camera3d>>,
     cars: Query<(&CarGlow, &Transform, &mut Visibility)>,
     meshes: Option<ResMut<Assets<Mesh>>>,
+    menus: Option<Res<crate::menus::AppMenus>>,
 ) {
     let (Some(mut glow), Some(race), Some(mut meshes)) = (glow, race, meshes) else {
         return;
     };
     let Ok(cam) = camera.single() else { return };
-    // `RaceRender` (the 2nd phase of the models): only without fog (`0x6fd856 == 0`).
+    // `RaceRender` (the 2nd phase of the models): only without fog (`0x6fd856 == 0`) and with the
+    // video menu option "Car Specular" (`0x6eadd8` = `+0x20e24`, detail index 2; `0x458eea`).
     let fog =
         drawing.as_deref().is_some_and(|d| crate::branch_binding::has_fog(&d.frame_link));
-    let on = !fog && std::env::var("LM24_BRIGHTNESS").ok().as_deref() != Some("0");
+    let option = menus.is_none_or(|m| m.0.menus.options.detail.values[2] == 1);
+    let on =
+        !fog && option && std::env::var("LM24_BRIGHTNESS").ok().as_deref() != Some("0");
     // `object+0xf8` = `clamp(0x6fd79c, 0, 255)`: the daylight.
     let light = drawing
         .as_deref()

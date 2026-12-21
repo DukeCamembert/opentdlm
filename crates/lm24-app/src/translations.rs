@@ -190,7 +190,7 @@ impl Translations {
 
 /// The texts of the options added by the rewrite (improvements; the original does not have them),
 /// in the game's 6 languages.
-pub const IMPROVEMENT_TEXTS: [[&str; 6]; 20] = [
+pub const IMPROVEMENT_TEXTS: [[&str; 6]; 21] = [
     // The line of screen 3 with a wheel connected, on the model of *Define Controller*.
     [
         "Define Wheel",
@@ -283,6 +283,16 @@ pub const IMPROVEMENT_TEXTS: [[&str; 6]; 20] = [
         "Límite de Imágenes",
         "Limite Fotogrammi",
         "Limite de Imagens",
+    ],
+    // The *Interpolation* line of screen 8. French and German use the same word as English; On/Off
+    // comes from the original tables.
+    [
+        "Interpolation",
+        "Interpolation",
+        "Interpolation",
+        "Interpolación",
+        "Interpolazione",
+        "Interpolação",
     ],
     // The 4th value of Car Detail on screen 8. The original has the whole line in one string per
     // value; this follows the shape of each language's "Car Detail High".
@@ -607,6 +617,11 @@ mod tests {
                 assert_ne!(t.translate(name, i), name, "language {i}");
             }
         }
+        // French and German write "Interpolation" like English; the other three translate it.
+        for i in 3..6u8 {
+            assert_ne!(t.translate("Interpolation", i), "Interpolation", "language {i}");
+        }
+        assert_eq!(t.translate("Interpolation", 5), "Interpolação");
         assert_eq!(t.translate_composite("Channels - 16", 5), "Canais - 16");
         for i in 1..6u8 {
             assert_ne!(t.translate_composite("Define Wheel", i), "Define Wheel", "language {i}");

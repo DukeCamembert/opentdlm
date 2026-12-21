@@ -125,6 +125,7 @@ pub fn headlight_reflection(
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut reserve: Local<ReflectionReserve>,
+    interpolation: Option<Res<crate::interpolation::Interpolation>>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         return;
@@ -153,8 +154,10 @@ pub fn headlight_reflection(
             let eye = gt.translation();
             let dist = (pp.near * 4.0).max(1e-4);
             for q in quads.iter().filter(|q| q.car == 0 && q.kind == lm24_data::car_lights::HEADLIGHT_KIND) {
-                let Ok(p) = cam.world_to_viewport(gt, q.center) else { continue };
-                let prof = (q.center - eye).dot(front);
+                // With *Interpolation* (improvement), the headlight at this frame's pose of the car.
+                let center = interpolation.as_deref().map_or(q.center, |i| i.point(0, q.center));
+                let Ok(p) = cam.world_to_viewport(gt, center) else { continue };
+                let prof = (center - eye).dot(front);
                 if prof <= 0.0 {
                     continue;
                 }

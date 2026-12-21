@@ -3,6 +3,18 @@
 What changed in each release. The release workflow copies the section of the release's tag into
 the release notes. The same history is on the [wiki](https://github.com/DukeCamembert/opentdlm/wiki/Version-history).
 
+## v0.1.4 (unreleased)
+
+### Improvements over the original
+
+- **Interpolation.** New line in Video Detail Options, on by default. The race still runs at 30
+  steps per second, but each frame draws the cars and the camera between the last two steps, so
+  movement is smooth above 30 frames per second. The picture is at most one step (1/30 s) behind
+  the race; the physics, the AI and the sound do not change. Camera cuts and cars that jump (the
+  repositioner, the pits) are not interpolated. Particles, sparks, tyre marks, rain and the
+  headlights on the track are still drawn at 30 per second. Set it to Off to get the original's
+  one frame per step.
+
 ## v0.1.3 (2026-12-21)
 
 ### Improvements over the original

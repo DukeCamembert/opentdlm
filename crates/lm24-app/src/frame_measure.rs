@@ -435,3 +435,62 @@ fn measure_24_hours_frame() {
     measure(&mut app, "20 s later", 300);
     objects_by_kind(app.world_mut());
 }
+
+/// **Interpolation in the 24 Hours, without a window:** 120 frames per second of game time (4 per
+/// step), with *Interpolation* on. Counts in how many frames the drawn player car and the camera
+/// move (without interpolation it would only be the frames with a step) and the distance from the
+/// drawn car to the physics car.
+///
+/// `cargo test -p lm24-app see_the_interpolation -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn see_the_interpolation_in_the_24_hours() {
+    let this_step = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 120.0));
+    let Some(mut app) = n24_hours_app(this_step) else { return };
+    let mut application = lm24_engine::frontend::Application::default();
+    application.menus.options.detail.interpolation = true;
+    app.insert_resource(crate::menus::AppMenus(application));
+    for _ in 0..800 {
+        app.update();
+    }
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+    for _ in 0..1200 {
+        app.update();
+    }
+    let car = |app: &mut App| {
+        let mut q = app.world_mut().query::<(&crate::DrawnCarOf, &GlobalTransform)>();
+        q.iter(app.world()).find(|(d, _)| d.0 == 0).map(|(_, g)| g.affine())
+    };
+    let camera = |app: &mut App| {
+        let mut q = app.world_mut().query_filtered::<&Transform, lm24_render_bevy::MainCamera>();
+        q.iter(app.world()).next().map(|t| t.translation)
+    };
+    let steps = |app: &App| app.world().resource::<crate::Race>().0.clock.total_steps();
+    let physics = |app: &App| Vec3::from(app.world().resource::<crate::Race>().0.player.world_position());
+    let (mut with_step, mut car_moved, mut camera_moved, mut behind) = (0u32, 0u32, 0u32, 0f32);
+    let n = 240u32;
+    let mut before = (car(&mut app), camera(&mut app), steps(&app));
+    for _ in 0..n {
+        app.update();
+        let now = (car(&mut app), camera(&mut app), steps(&app));
+        with_step += u32::from(now.2 > before.2);
+        let moved = |a: Option<bevy::math::Affine3A>, b: Option<bevy::math::Affine3A>| {
+            a.zip(b).is_some_and(|(a, b)| a.translation.distance(b.translation) > 1e-6)
+        };
+        car_moved += u32::from(moved(before.0, now.0));
+        camera_moved += u32::from(before.1.zip(now.1).is_some_and(|(a, b)| a.distance(b) > 1e-6));
+        // The centre of the drawn car against the physics one (the last step).
+        let p = physics(&app);
+        let i = app.world().resource::<crate::interpolation::Interpolation>();
+        behind = behind.max(i.point(0, p).distance(p));
+        before = now;
+    }
+    let i = app.world().resource::<crate::interpolation::Interpolation>();
+    println!(
+        "INTERPOLATION on {} | {n} frames, {with_step} with a step | the car moved in {car_moved}, the camera in {camera_moved} | the drawn car was up to {behind:.4} E behind the physics | physics {:?}",
+        i.on,
+        physics(&app)
+    );
+    assert!(i.on, "the screen 8 line switches it on");
+    assert!(car_moved > with_step, "the car must also move in the frames without a step");
+}

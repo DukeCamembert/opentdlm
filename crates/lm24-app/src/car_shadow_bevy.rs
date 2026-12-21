@@ -216,6 +216,7 @@ pub fn draw_shadow(
         Option<Res<crate::menus::Choice>>,
         Option<ResMut<Assets<Image>>>,
     ),
+    interpolation: Option<Res<crate::interpolation::Interpolation>>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         return;
@@ -307,13 +308,15 @@ pub fn draw_shadow(
         })
         .clone();
     // Each visible car gives the 4 corners of its quad; a corner before the near plane drops the
-    // quad.
+    // quad. With *Interpolation* (improvement) the corners go with the car to this frame's pose.
     let mut pos: Vec<[f32; 3]> = Vec::new();
-    for k in all.iter().flatten() {
+    for (car, k) in all.iter().enumerate() {
+        let Some(k) = k else { continue };
         let quad: Option<Vec<[f32; 3]>> = s::QUAD_ORDER
             .iter()
             .map(|&j| {
                 let p = Vec3::from(k[j].map(|v| v as f32 / 4096.0));
+                let p = interpolation.as_deref().map_or(p, |i| i.point(car, p));
                 advance(p, eye, front, near).map(|p| p.to_array())
             })
             .collect();

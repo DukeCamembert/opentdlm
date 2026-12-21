@@ -38,6 +38,8 @@ use lm24_engine::world::{World, Textures};
 
 /// The window icon (the project's, resource 1 of the `.exe`).
 mod window_icon;
+/// **Interpolation** (improvement): the cars and the camera between the last two steps.
+mod interpolation;
 /// The introduction of the start (`int0.f24`, `info.avi`, `pc_LM_int.AVI`) before the menus.
 mod introduction;
 mod name_showcase;
@@ -1500,16 +1502,25 @@ fn camera_mouse(mut wheel: MessageReader<MouseWheel>, mut view: ResMut<View>) {
     }
 }
 
-/// Puts the camera at the position that the [`View`] says (only when the view changed).
+/// Puts the camera at the position that the [`View`] says (only when the view changed). With
+/// *Interpolation* (improvement) it runs in every frame and the camera sits between those of the
+/// last two steps ([`interpolation::Interpolation::camera`]).
 fn apply_camera(
     view: Res<View>,
     screen: Option<Res<engine_screens::ScreenState>>,
+    mut interpolation: Option<ResMut<interpolation::Interpolation>>,
     mut cameras: Query<(&mut Camera, &mut Transform, &mut Projection), lm24_render_bevy::MainCamera>,
 ) {
     let screen_changed = screen.as_ref().is_some_and(|e| e.is_changed());
-    if !view.is_changed() && !screen_changed {
+    let interpolated = interpolation.as_deref().is_some_and(|i| i.on);
+    if !view.is_changed() && !screen_changed && !interpolated {
         return;
     }
+    let base = Transform::from_translation(view.position()).looking_at(view.focus, view.top);
+    let camera = match interpolation.as_deref_mut() {
+        Some(i) => i.camera(base, !view.free && !view.pack),
+        None => base,
+    };
     // The window of the pit (`FUN_0040b7f0`): while `0x4bc80c` is on, the view of the game is drawn
     // in its rectangle.
     let window = screen
@@ -1525,8 +1536,8 @@ fn apply_camera(
         (None, None) => GAME_VERTICAL_FOV,
     };
     for (mut c, mut t, mut p) in &mut cameras {
-        if view.is_changed() {
-            *t = Transform::from_translation(view.position()).looking_at(view.focus, view.top);
+        if (view.is_changed() || interpolated) && *t != camera {
+            *t = camera;
         }
         let vp = window.and_then(|(r, _)| {
             window_viewport(r, canvas, c.physical_target_size()?)
@@ -1749,8 +1760,12 @@ fn car_mesh_affine(c: &race::Race, i: usize) -> Option<bevy::math::Affine3A> {
 
 /// The car drawn with the raw matrix, as in the original: Bevy's `Transform` cannot hold it, so the
 /// `GlobalTransform` is written directly.
+///
+/// With *Interpolation* (improvement) the pose is this frame's, between the last two steps
+/// ([`interpolation::Interpolation::delta`]).
 pub(crate) fn car_with_raw_matrix(
     race: Option<Res<Race>>,
+    interpolation: Option<Res<interpolation::Interpolation>>,
     mut cars: Query<(&DrawnCarOf, &mut GlobalTransform)>,
 ) {
     let Some(race) = race else {
@@ -1758,6 +1773,7 @@ pub(crate) fn car_with_raw_matrix(
     };
     for (from, mut g) in &mut cars {
         if let Some(a) = car_mesh_affine(&race.0, from.0) {
+            let a = interpolation.as_deref().map_or(a, |i| i.delta(from.0) * a);
             *g = GlobalTransform::from(a);
         }
     }

@@ -229,8 +229,8 @@ pub fn improvement_path(profile: &Path) -> PathBuf {
 /// The text of that file: one `key=value` per line (`music` = `cd`/`folder`/`app`, `cd_drive` =
 /// `auto` or a drive letter, `pause_music` = `yes`/`no`, `display` =
 /// `windowed`/`borderless`/`fullscreen`, `hd_sky` = `yes`/`no`, `car_detail_max` = `yes`/`no`,
-/// `vsync` = `yes`/`no`, `fps_limit` = `0` for no limit or one of `frontend::FPS_LIMITS`), then the
-/// saved control maps.
+/// `vsync` = `yes`/`no`, `fps_limit` = `0` for no limit or one of `frontend::FPS_LIMITS`,
+/// `interpolation` = `yes`/`no`), then the saved control maps.
 pub fn improvement_text(menus: &Menus) -> String {
     let music = match menus.options.sound.music_origin {
         frontend::MusicOrigin::AudioCd => "cd",
@@ -249,8 +249,9 @@ pub fn improvement_text(menus: &Menus) -> String {
     let car_detail_max = if menus.options.detail.car_maximum { "yes" } else { "no" };
     let vsync = if menus.options.detail.vsync { "yes" } else { "no" };
     let limit = menus.options.detail.fps_limit().unwrap_or(0);
+    let interpolation = if menus.options.detail.interpolation { "yes" } else { "no" };
     format!(
-        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\ncar_detail_max={car_detail_max}\r\nvsync={vsync}\r\nfps_limit={limit}\r\n{maps}"
+        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\ncar_detail_max={car_detail_max}\r\nvsync={vsync}\r\nfps_limit={limit}\r\ninterpolation={interpolation}\r\n{maps}"
     )
 }
 
@@ -313,6 +314,8 @@ pub fn apply_improvements(menus: &mut Menus, text: &str) {
             Some(("car_detail_max", "no")) => menus.options.detail.car_maximum = false,
             Some(("vsync", "yes")) => menus.options.detail.vsync = true,
             Some(("vsync", "no")) => menus.options.detail.vsync = false,
+            Some(("interpolation", "yes")) => menus.options.detail.interpolation = true,
+            Some(("interpolation", "no")) => menus.options.detail.interpolation = false,
             Some(("fps_limit", v)) => {
                 let wanted = v.parse::<u32>().ok().filter(|n| *n > 0);
                 if let Some(i) = frontend::FPS_LIMITS.iter().position(|l| *l == wanted) {
@@ -572,6 +575,20 @@ mod tests {
         apply_improvements(&mut m, "vsync=no\r\nfps_limit=0\r\n");
         assert!(!m.options.detail.vsync);
         assert_eq!(m.options.detail.fps_limit(), None);
+    }
+
+    #[test]
+    fn interpolation_is_read_from_improvements_ini() {
+        let mut m = Menus::new();
+        assert!(m.options.detail.interpolation, "on by default");
+        assert!(improvement_text(&m).contains("fps_limit=0\r\ninterpolation=yes\r\n"));
+        apply_improvements(&mut m, "interpolation=no\r\n");
+        assert!(!m.options.detail.interpolation);
+        assert!(improvement_text(&m).contains("interpolation=no\r\n"));
+        apply_improvements(&mut m, "interpolation=maybe\r\n");
+        assert!(!m.options.detail.interpolation, "an unknown value leaves it as it is");
+        apply_improvements(&mut m, "interpolation=yes\r\n");
+        assert!(m.options.detail.interpolation);
     }
 
     #[test]

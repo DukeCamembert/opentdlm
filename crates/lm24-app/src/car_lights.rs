@@ -548,6 +548,7 @@ pub fn car_lights(
         Option<Res<crate::menus::Choice>>,
         Option<ResMut<Assets<Image>>>,
     ),
+    interpolation: Option<Res<crate::interpolation::Interpolation>>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         return;
@@ -591,8 +592,14 @@ pub fn car_lights(
         None => Vec::new(),
     };
     reserve.noise.1 = last;
-    // The crowd flashes (`FUN_0045d380`), through the same path as the sprites.
+    // With *Interpolation* (improvement) each light goes with its car to this frame's pose.
     let mut quads = quads;
+    if let Some(i) = interpolation.as_deref() {
+        for q in &mut quads {
+            q.center = i.point(q.car, q.center);
+        }
+    }
+    // The crowd flashes (`FUN_0045d380`), through the same path as the sprites.
     quads.extend(d.link.output.iter().filter_map(|p| match p {
         crate::drawing_binding::Primitive::QuadEffect { e, .. } => Some(flash_quad(e)),
         _ => None,
@@ -706,6 +713,7 @@ pub fn lights_glows(
         Option<Res<crate::menus::Choice>>,
         Option<ResMut<Assets<Image>>>,
     ),
+    interpolation: Option<Res<crate::interpolation::Interpolation>>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         return;
@@ -763,6 +771,8 @@ pub fn lights_glows(
             };
             for b in glows_of_one_car(d.car_lights(i), f, &k.camera.axes, (k4[0][1], k4[2][1]), covered) {
                 let p = Vec3::from_array(b.point_u.map(|v| v as f32)) / 4096.0;
+                // With *Interpolation* (improvement), at this frame's pose of the car.
+                let p = interpolation.as_deref().map_or(p, |interp| interp.point(i, p));
                 // `DAT_006c9f60 < depth`: not drawn before the near plane.
                 let prof = (p - eye).dot(front);
                 if prof <= pp.near {

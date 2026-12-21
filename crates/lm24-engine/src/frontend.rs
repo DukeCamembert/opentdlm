@@ -722,6 +722,7 @@ pub const VIDEO_ITEMS_DETAIL: &[Item] = &[
     detail_line(HD_SKY),
     detail_line(V_SYNC),
     detail_line(FRAME_LIMIT),
+    detail_line(INTERPOLATION),
     item("Back", Action::ReturnToPrevious),
 ];
 
@@ -740,6 +741,7 @@ pub const ITEMS_VIDEO_DETAIL_WITH_INSTALL: &[Item] = &[
     detail_line(HD_SKY),
     detail_line(V_SYNC),
     detail_line(FRAME_LIMIT),
+    detail_line(INTERPOLATION),
     item("Back", Action::ReturnToPrevious),
 ];
 
@@ -5249,8 +5251,8 @@ const ON: &[&str] = &["Off", "On"];
 
 /// The 9 options of screen 8 (Video Detail Options), in the order of constructor `FUN_1002fce0`.
 /// The text drawn is `"<name> <choice>"`. The ones that follow ([`DETAIL_IMPROVEMENTS`]: *HD Sky*,
-/// *V-Sync*, *Frame Limit*) are **improvements** and always come before *Back*.
-pub const VIDEO_DETAIL_LABEL: [DetailOption; 12] = [
+/// *V-Sync*, *Frame Limit*, *Interpolation*) are **improvements** and always come before *Back*.
+pub const VIDEO_DETAIL_LABEL: [DetailOption; 13] = [
     DetailOption {
         name: "Bilinear",
         choices: ON,
@@ -5299,6 +5301,10 @@ pub const VIDEO_DETAIL_LABEL: [DetailOption; 12] = [
     DetailOption {
         name: "Frame Limit",
         choices: &["Off", "30", "60", "75", "120", "144", "165", "240"],
+    },
+    DetailOption {
+        name: "Interpolation",
+        choices: ON,
     },
 ];
 
@@ -5373,8 +5379,13 @@ pub const V_SYNC: usize = 10;
 /// second ([`FPS_LIMITS`]). *Off* by default (the original has no limit).
 pub const FRAME_LIMIT: usize = 11;
 
+/// **Improvement:** the index of *Interpolation* in [`VIDEO_DETAIL_LABEL`]. When on, each frame
+/// draws the cars and the camera between the last two race steps, not only 30 times per second.
+/// On by default (the original draws one frame per step).
+pub const INTERPOLATION: usize = 12;
+
 /// The lines of screen 8 that are improvements, in the order they appear (after the original's).
-pub const DETAIL_IMPROVEMENTS: [usize; 3] = [HD_SKY, V_SYNC, FRAME_LIMIT];
+pub const DETAIL_IMPROVEMENTS: [usize; 4] = [HD_SKY, V_SYNC, FRAME_LIMIT, INTERPOLATION];
 
 /// The detail options (screen 8). `values[i]` is the shared field that option `i` reads and writes:
 /// `+0x20e1c`, `+0x20e20`, `+0x20e24`, `+0x20e2c`…
@@ -5395,6 +5406,8 @@ pub struct VideoDetail {
     /// *Frame Limit* ([`FRAME_LIMIT`], improvement): the index in [`FPS_LIMITS`]. `0` (*Off*) by
     /// default (the original).
     pub frame_limit: u8,
+    /// *Interpolation* ([`INTERPOLATION`], improvement). On by default.
+    pub interpolation: bool,
 }
 
 impl Default for VideoDetail {
@@ -5409,6 +5422,7 @@ impl Default for VideoDetail {
             car_maximum: true,
             vsync: false,
             frame_limit: 0,
+            interpolation: true,
         }
     }
 }
@@ -5421,6 +5435,7 @@ impl VideoDetail {
             HD_SKY => self.hd_sky as u8,
             V_SYNC => self.vsync as u8,
             FRAME_LIMIT => self.frame_limit,
+            INTERPOLATION => self.interpolation as u8,
             CAR_DETAIL if self.car_maximum => CAR_MAXIMUM,
             _ => self.values.get(i).copied().unwrap_or(0),
         }
@@ -5443,6 +5458,7 @@ impl VideoDetail {
             HD_SKY => self.hd_sky = new != 0,
             V_SYNC => self.vsync = new != 0,
             FRAME_LIMIT => self.frame_limit = new,
+            INTERPOLATION => self.interpolation = new != 0,
             CAR_DETAIL => {
                 self.car_maximum = new == CAR_MAXIMUM;
                 self.values[i] = new.min(CAR_MAXIMUM - 1);
@@ -14832,11 +14848,12 @@ mod tests {
             m.go_to(VIDEO_DETAIL);
             let items = m.items();
             let base = if install { 9 } else { 8 };
-            assert_eq!(items.len(), base + 4, "the improvements and Back (install {install})");
+            assert_eq!(items.len(), base + 5, "the improvements and Back (install {install})");
             assert_eq!(m.detail_of_line(base), Some(HD_SKY));
             assert_eq!(m.detail_of_line(base + 1), Some(V_SYNC));
             assert_eq!(m.detail_of_line(base + 2), Some(FRAME_LIMIT));
-            assert_eq!(m.detail_of_line(base + 3), None, "Back");
+            assert_eq!(m.detail_of_line(base + 3), Some(INTERPOLATION));
+            assert_eq!(m.detail_of_line(base + 4), None, "Back");
             assert_eq!(m.options.detail.text(V_SYNC), "Off");
             assert_eq!(m.options.detail.fps_limit(), None, "no limit, like the original");
             m.mut_block().selected = base + 1;
@@ -14855,11 +14872,30 @@ mod tests {
     }
 
     #[test]
+    fn interpolation_comes_after_frame_limit_and_starts_on() {
+        for install in [false, true] {
+            let mut m = menus();
+            m.options.install = install;
+            m.go_to(VIDEO_DETAIL);
+            let line = if install { 12 } else { 11 };
+            assert_eq!(m.detail_of_line(line), Some(INTERPOLATION));
+            assert_eq!(m.options.detail.text(INTERPOLATION), "On", "on by default");
+            m.mut_block().selected = line;
+            assert_eq!(m.run_step(Input::Right), vec![], "stops at On");
+            assert_eq!(m.run_step(Input::Left), vec![Request::Sound(VALUE_SOUND)]);
+            assert!(!m.options.detail.interpolation);
+            m.run_step(Input::Right);
+            assert!(m.options.detail.interpolation);
+        }
+    }
+
+    #[test]
     fn screen_8_has_9_options_and_changes_values() {
-        assert_eq!(VIDEO_DETAIL_LABEL.len(), 12);
+        assert_eq!(VIDEO_DETAIL_LABEL.len(), 13);
         assert_eq!(VIDEO_DETAIL_LABEL[HD_SKY].name, "HD Sky");
         assert_eq!(VIDEO_DETAIL_LABEL[V_SYNC].name, "V-Sync");
         assert_eq!(VIDEO_DETAIL_LABEL[FRAME_LIMIT].name, "Frame Limit");
+        assert_eq!(VIDEO_DETAIL_LABEL[INTERPOLATION].name, "Interpolation");
         assert_eq!(VIDEO_DETAIL_LABEL[0].name, "Bilinear");
         assert_eq!(VIDEO_DETAIL_LABEL[5].name, "Car Detail");
         assert_eq!(VIDEO_DETAIL_LABEL[5].choices, &["Low", "Medium", "High", "Max"]);
@@ -14994,7 +15030,7 @@ mod tests {
         m.go_to(VIDEO_DETAIL);
         assert!(!m.options.install, "`FUN_10019140` sets install to 0");
         let t = screen_texts(&m);
-        assert_eq!(t.len(), 12);
+        assert_eq!(t.len(), 13);
         assert_eq!(t[0], "Bilinear On");
         // Max (improvement) starts on.
         assert_eq!(t[5], "Car Detail Max");
@@ -15004,7 +15040,9 @@ mod tests {
         // The V-Sync and Frame Limit improvements follow.
         assert_eq!(t[9], "V-Sync Off");
         assert_eq!(t[10], "Frame Limit Off");
-        assert_eq!(t[11], "Back");
+        // Then Interpolation (on by default).
+        assert_eq!(t[11], "Interpolation On");
+        assert_eq!(t[12], "Back");
         assert_eq!(m.description().texts[0], "Video Detail Options");
         assert_eq!((m.description().style, m.description().visible), (2, 5));
         // Left/right on *HD Sky* switch it on and stop.
@@ -15013,7 +15051,7 @@ mod tests {
         assert!(m.options.detail.hd_sky);
         assert_eq!(m.run_step(Input::Right), vec![], "stops at On");
         // Left/right on *Back* do nothing; Enter returns to the previous screen.
-        m.mut_block().selected = 11;
+        m.mut_block().selected = 12;
         assert_eq!(m.run_step(Input::Right), vec![]);
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, OPTIONS);
@@ -15030,20 +15068,21 @@ mod tests {
         m.go_to(OPTIONS);
         m.go_to(VIDEO_DETAIL);
         let t = screen_texts(&m);
-        assert_eq!(t.len(), 13);
+        assert_eq!(t.len(), 14);
         assert_eq!(t[8], "Force 2MB Textures On");
         assert_eq!(t[9], "HD Sky Off");
         assert_eq!(t[10], "V-Sync Off");
         assert_eq!(t[11], "Frame Limit Off");
-        assert_eq!(t[12], "Back");
+        assert_eq!(t[12], "Interpolation On");
+        assert_eq!(t[13], "Back");
         m.mut_block().selected = 8;
         assert_eq!(m.run_step(Input::Left), vec![Request::Sound(VALUE_SOUND)]);
         assert!(!m.options.detail.force_2mb, "with install, Off stays");
         assert_eq!(m.run_step(Input::Left), vec![], "stops at Off");
-        // Enter on 8 to 11 (lists) does not leave; on 12 it does.
+        // Enter on 8 to 12 (lists) does not leave; on 13 it does.
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, VIDEO_DETAIL);
-        for _ in 9..12 {
+        for _ in 9..13 {
             m.run_step(Input::Low);
             m.run_step(Input::Confirm);
             assert_eq!(m.screen, VIDEO_DETAIL);
@@ -16895,9 +16934,9 @@ mod tests {
         let mut m = menus();
         m.go_to(OPTIONS);
         m.go_to(VIDEO_DETAIL);
-        for line in 0..12 {
+        for line in 0..13 {
             in_line(&mut m, line);
-            // Without install, Back (8 in the original, 11 with the improvements) gets L/R
+            // Without install, Back (8 in the original, 12 with the improvements) gets L/R
             // (`0x1002fc15`).
             assert_eq!(pair(&m), (SHIFT, LR), "line {line}");
         }
@@ -16905,11 +16944,11 @@ mod tests {
         m.go_to(VIDEO_DETAIL);
         in_line(&mut m, 8);
         assert_eq!(pair(&m), (SHIFT, LR), "the Force 2MB list");
-        for line in 9..12 {
+        for line in 9..13 {
             in_line(&mut m, line);
             assert_eq!(pair(&m), (SHIFT, LR), "the improvements (line {line})");
         }
-        in_line(&mut m, 12);
+        in_line(&mut m, 13);
         assert_eq!(pair(&m), (SHIFT, CHOOSE), "Back with an installation");
     }
 

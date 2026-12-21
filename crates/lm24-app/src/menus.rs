@@ -508,9 +508,9 @@ pub fn translated_text(menus: &Menus, item: &frontend::Item) -> String {
             None => translate_name(&text, " - ", language),
         },
         Label::LoadLeMans(_) => translate_name(&text, " - ", language),
-        // The improvements of screen 8 (*HD Sky*, *V-Sync*, *Frame Limit*): `"<name> <value>"` like
-        // the other lines, each part from its own table (*On*/*Off* comes from the original; the
-        // numbers stay).
+        // The improvements of screen 8 (*HD Sky*, *V-Sync*, *Frame Limit*, *Interpolation*):
+        // `"<name> <value>"` like the other lines, each part from its own table (*On*/*Off* comes
+        // from the original; the numbers stay).
         Label::Detail(i) if frontend::DETAIL_IMPROVEMENTS.contains(&i) => format!(
             "{} {}",
             translate(frontend::VIDEO_DETAIL_LABEL[i].name, language),
@@ -4522,12 +4522,12 @@ pub fn log_systems(app: &mut App) {
                     .after(crate::frame_binding::frame_system),
                 (
                     crate::car_lights::car_lights
-                        .run_if(crate::drawing_bevy::new_image)
+                        .run_if(crate::interpolation::new_image_or_interpolated)
                         .after(crate::frame_binding::frame_system)
                         .after(crate::apply_camera),
                     // `FUN_004150f0`: the second pass of the lights (the glow, without z-buffer).
                     crate::car_lights::lights_glows
-                        .run_if(crate::drawing_bevy::new_image)
+                        .run_if(crate::interpolation::new_image_or_interpolated)
                         .after(crate::frame_binding::frame_system)
                         .after(crate::car_follows_simulation)
                         .after(crate::apply_camera),
@@ -4552,7 +4552,7 @@ pub fn log_systems(app: &mut App) {
                     .after(crate::frame_binding::frame_system),
                 // `FUN_00457560`: the lens flare of the headlights of the camera's car.
                 crate::lens_reflection::headlight_reflection
-                    .run_if(crate::drawing_bevy::new_image)
+                    .run_if(crate::interpolation::new_image_or_interpolated)
                     .after(crate::frame_binding::frame_system)
                     .after(crate::apply_camera),
                 // `FUN_0045aab0` and step 10 of `RaceRender`: the disc, the flare and the glare of
@@ -4584,7 +4584,7 @@ pub fn log_systems(app: &mut App) {
                     .after(crate::frame_binding::frame_system),
                 // `DrawObjectOverlay` (`0x4605c0`): the car shadow.
                 crate::car_shadow_bevy::draw_shadow
-                    .run_if(crate::drawing_bevy::new_image)
+                    .run_if(crate::interpolation::new_image_or_interpolated)
                     .after(crate::frame_binding::frame_system)
                     .after(crate::car_follows_simulation)
                     .after(crate::apply_camera),
@@ -4612,8 +4612,19 @@ pub fn log_systems(app: &mut App) {
         // camera changed size); between steps they would write the same. Left out are the ones
         // that count the window's frames: the sun (waiting for the graphics card's answer), the
         // sparks (the previous frame's camera), the fireworks (they use the frame rng) and the
-        // sound.
+        // sound. With *Interpolation* (improvement) the four tied to the cars (the lights, the
+        // glows, the lens flare and the shadow) run in every frame: the pose changes in each one.
         .init_resource::<crate::drawing_bevy::NewImage>()
+        // Improvement: the poses of the last two steps, after the step and before the camera. It
+        // also runs on the name screen and outside the race, to clear itself.
+        .init_resource::<crate::interpolation::Interpolation>()
+        .add_systems(
+            Update,
+            crate::interpolation::store_the_poses
+                .after(crate::frame_binding::frame_system)
+                .after(crate::name_showcase::name_showcase)
+                .before(crate::apply_camera),
+        )
         .add_systems(
             Update,
             crate::drawing_bevy::mark_the_new_image

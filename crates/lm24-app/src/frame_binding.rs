@@ -1893,16 +1893,16 @@ pub(crate) fn frame_system(
     if let Some(l) = reading.as_mut().filter(|_| state.pause) {
         l.buttons = [false; 13];
     }
-    // The start signal: the first key releases the grid (`LM24_AUTO_START=1` without a key).
+    // The grid is only held while the opening runs (`0x4a92c5 != 0`, `RaceFrame` does not
+    // simulate): the end of the opening releases it (`race_intro::advance`), also after a restart;
+    // resuming a recorded race releases it at once (`recorded_race`). Only the tools, with
+    // `LM24_AUTO_START=1` (which turns the opening off), release it here.
     if !race.released_start()
         && !branches.running_intro()
-        && (keys.get_just_pressed().next().is_some()
-            || reading.is_some_and(|l| l.active())
-            || steering_wheel.as_deref().is_some_and(|v| v.played_in_a_button())
-            || std::env::var_os("LM24_AUTO_START").is_some())
+        && std::env::var_os("LM24_AUTO_START").is_some()
     {
         race.release_start();
-        println!("start: signal (a key): the grid is released and the physics begins");
+        println!("start: LM24_AUTO_START: the grid is released and the physics begins");
     }
     // The keys of the car are those of the map that screen 5 chose.
     crate::input::apply_map(&mut race.player.input, &map.0);

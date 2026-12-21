@@ -594,6 +594,7 @@ impl<'a> EffectSources<'a> {
     pub fn outside_track(&self, c: &mut crate::race::CarAi) {
         if !self.regions.is_empty() {
             let bits = crate::car_light::region_bits(self.regions, c.car.pos.map(|v| v >> 6));
+            c.regions_d8 = bits;
             c.c_21c4 = crate::simulation_step::outside_track(bits);
         }
     }

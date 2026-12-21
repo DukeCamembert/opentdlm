@@ -126,14 +126,34 @@ pub fn redo_pose(car: &CarState, cut_6fd414: bool) -> bool {
         || lm24_engine::car::PoseLod::from_level(car.lod_550) == lm24_engine::car::PoseLod::Always
 }
 
-/// What `CarBuildPose*` used the last time it ran (the corners `O+0x98..0xb0` and the `O+0xb8` of
-/// the original).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What `CarBuildPose*` used the last time it ran and the corners `O+0x98..0xb0` it computed,
+/// kept relative to the car as in the original. The 4 wheel contacts, the body probe, the position
+/// and the orientation are those of that step; `regions_d8` is that step's `obj+0xd8`, which
+/// `CarRegionFlags` (`RaceSimulateCars` `0x47a6ed`) writes at the start of the step, before the
+/// body. The sun (`DAT_006fd908`) is that of the frame in which the step ran (`Main_Temporal`
+/// `0x451482`, before `RaceSimulateCars`): the corners are computed once, at the first drawing that
+/// sees the photo ([`Self::relative_corners`]), and stay until the `+0x550` gate lets the shadow be
+/// redone.
+#[derive(Debug, Clone)]
 pub struct ShadowPhoto {
     pub wheels: Option<[Option<lm24_engine::ground::GroundContact>; 4]>,
     pub probe: Option<Option<lm24_engine::ground::GroundContact>>,
     pub pos: [i32; 3],
     pub orient: [i16; 9],
+    pub regions_d8: u32,
+    /// The corners relative to `pos >> 6`, or `None` (`O+0xb8 = 0`); empty = not drawn yet.
+    corners: std::sync::OnceLock<Option<[[i32; 3]; 4]>>,
+}
+
+/// Two photos are the same if `CarBuildPose*` used the same; the corners follow from that.
+impl PartialEq for ShadowPhoto {
+    fn eq(&self, o: &Self) -> bool {
+        self.wheels == o.wheels
+            && self.probe == o.probe
+            && self.pos == o.pos
+            && self.orient == o.orient
+            && self.regions_d8 == o.regions_d8
+    }
 }
 
 impl ShadowPhoto {
@@ -141,13 +161,24 @@ impl ShadowPhoto {
         wheels: Option<[Option<lm24_engine::ground::GroundContact>; 4]>,
         probe: Option<Option<lm24_engine::ground::GroundContact>>,
         car: &CarState,
+        regions_d8: u32,
     ) -> Self {
         Self {
             wheels,
             probe,
             pos: car.pos,
             orient: car.orient,
+            regions_d8,
+            corners: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The stored corners; on the first call they are computed with `compute` (the frame's sun).
+    pub fn relative_corners(
+        &self,
+        compute: impl FnOnce() -> Option<[[i32; 3]; 4]>,
+    ) -> Option<[[i32; 3]; 4]> {
+        *self.corners.get_or_init(compute)
     }
 }
 
@@ -309,7 +340,8 @@ pub struct RaceState {
     pub sound_of_rotate_request: Option<u32>,
     /// `car+0x25a4` of the previous `StepOutput` (feeds `StepInput::car_25a4`); starts at 0.
     pub car_25a4: i32,
-    /// `car+0x4ac` and `car+0x25a8` of the previous body step (twin car, `LM24_BODY_ONLY`).
+    /// `car+0x4ac` and `car+0x25a8` of the last step in which the player's body ran (with
+    /// `+0x538 != 0` the body does not run and the previous ones stay); they start at 0.
     pub car_4ac_body: i32,
     pub car_25a8_body: i32,
     /// Brake: `car+0x25a0` = `local_188 >> 3` of the previous body step.
@@ -371,6 +403,9 @@ pub struct RaceState {
     /// `car+0x21c4`: the car is in a region 14 or 15 of the `.trk`, written at the start of
     /// `RaceSimulateCars`.
     pub car_21c4: bool,
+    /// `obj+0xd8`: the region bits that `CarRegionFlags` writes with `+0x21c4`; the shadow reads
+    /// them in `CarBuildPosePlayer` (`0x441199`). Without regions it stays as it was.
+    pub regions_d8: u32,
     /// The `RandModulo` (`0x452e20`, state `0x6f239c`) that the body of the player draws from; lent
     /// by the frame.
     pub rng_6f239c: lm24_engine::particles::Generator,
@@ -956,6 +991,7 @@ impl RaceState {
             mode_eade4: 1,
             smoke_206c_point: [0; 3],
             car_21c4: false,
+            regions_d8: 0,
             rng_6f239c: lm24_engine::particles::Generator::with_state(
                 crate::start::seed(crate::start::DEFAULT_STEPS).1,
             ),
@@ -1858,7 +1894,7 @@ impl RaceState {
             tables,
             // Column `+0x04` (Res, Q12) by material type of the `.ls`; empty without a `.ls`.
             tab_4bcf70: &self.resistances_q12,
-            // 0, except in the twin car: the `car+0x4ac` of the previous body step.
+            // The `car+0x4ac` of the previous body step.
             car_4ac: self.car_4ac_body,
             car_2114: self.cfg.engine_force_coef_worn,
             car_24f4: self.car_24f4,
@@ -2638,6 +2674,7 @@ impl RaceState {
                     self.wheel_contacts,
                     self.body_probe,
                     &self.car,
+                    self.regions_d8,
                 ));
             }
         }

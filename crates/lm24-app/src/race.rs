@@ -807,6 +807,9 @@ pub struct CarAi {
     pub step_events: Vec<lm24_data::car_body_effects::Event>,
     /// `car+0x21c4` (off track): written at the start of `RaceSimulateCars` (`0x47a6ca..0x47a71e`).
     pub c_21c4: bool,
+    /// `obj+0xd8`: the bits of the same `CarRegionFlags`; the shadow reads them (`CarBuildPoseAi`
+    /// `0x436519`).
+    pub regions_d8: u32,
     /// The AI body (`CarUpdateBodyAi`), turned on at the start: `None` = without a body.
     pub body: Option<lm24_data::car_body_ai::CarAi>,
     /// The cache of the 4 body probes (`car+0x2778..0x2794`).
@@ -843,7 +846,8 @@ impl CarAi {
             pose: j.pose.clone(),
             body_cache: j.body_cache,
             body_probe: j.body_probe,
-            shadow_photo: j.shadow_photo,
+            shadow_photo: j.shadow_photo.clone(),
+            regions_d8: j.regions_d8,
             wheel_contacts: j.wheel_contacts,
             last: None,
             dynamics: None,
@@ -1440,6 +1444,7 @@ impl Race {
                 c4ac: 0,
                 step_events: Vec::new(),
                 c_21c4: false,
+                regions_d8: 0,
                 body: None,
                 cache_probes: Default::default(),
                 wheel_blocks: [[0; 3]; 4],
@@ -2560,7 +2565,9 @@ impl Race {
 
     // The START.
 
-    /// Holds the grid (`RacePhase::Counting`): no physics step runs until the signal.
+    /// Holds the grid (`RacePhase::Counting`): no physics step runs while the opening runs
+    /// (`0x4a92c5 != 0`: `RaceFrame` does not call `RaceSimulateCars`). The end of the opening
+    /// releases it (`race_intro`); resuming a recorded race releases it at once.
     pub fn brake_grid(&mut self) {
         self.player.released_start = false;
         // The engine phase: `>= 0` = before the race (`AiDrive` idles).
@@ -3325,7 +3332,7 @@ impl Race {
         // The wheel probes and the body probe ran in the driver's body (`ai_car_body`).
         j.wheel_contacts = driver.wheel_contacts;
         j.body_probe = driver.body_probe;
-        j.shadow_photo = driver.shadow_photo;
+        j.shadow_photo = driver.shadow_photo.clone();
         j.body_cache = driver.body_cache;
         // `car+0x2778..0x2794` is a single cache: `PlayerDrive` resumes with what the AI left.
         j.cache_probes = driver.cache_probes;
@@ -4718,9 +4725,9 @@ impl Race {
         // The player's `+0x21c4` (`0x47a6ca..0x47a71e`), at the position of the previous step.
         if let Some(p) = self.path.node_track.as_ref().filter(|p| !p.regions.is_empty()) {
             let pos_u = self.player.car.pos.map(|v| v >> 6);
-            self.player.car_21c4 = crate::simulation_step::outside_track(
-                crate::car_light::region_bits(&p.regions, pos_u),
-            );
+            let bits = crate::car_light::region_bits(&p.regions, pos_u);
+            self.player.regions_d8 = bits;
+            self.player.car_21c4 = crate::simulation_step::outside_track(bits);
         }
         // 1. The player (input, physics, pose and laps); after RETIRE / END PRACTICE or in the pit
         //   lane, the AI driver.
@@ -4976,7 +4983,12 @@ fn settle_ai_car(
                 c.body_cache = new;
             }
             c.shadow_photo =
-                Some(simulation::ShadowPhoto::from(c.wheel_contacts, c.body_probe, &c.car));
+                Some(simulation::ShadowPhoto::from(
+                    c.wheel_contacts,
+                    c.body_probe,
+                    &c.car,
+                    c.regions_d8,
+                ));
         }
     }
     ai_car_progress(c, player);
@@ -5170,7 +5182,12 @@ fn ai_car_body(
                     c.body_cache = new;
                 }
                 c.shadow_photo =
-                    Some(simulation::ShadowPhoto::from(c.wheel_contacts, c.body_probe, &c.car));
+                    Some(simulation::ShadowPhoto::from(
+                        c.wheel_contacts,
+                        c.body_probe,
+                        &c.car,
+                        c.regions_d8,
+                    ));
             }
         }
         // What can be observed.
@@ -8844,7 +8861,7 @@ QUALIFY 2 300 3 3
         );
         assert!(c.player.cut_6fd414, "the settling runs with the cut");
         c.release_start();
-        let before = c.player.shadow_photo.expect("the settling made the shadow");
+        let before = c.player.shadow_photo.clone().expect("the settling made the shadow");
         c.player.cut_6fd414 = false;
         c.player.car.lod_550 = 5;
         for _ in 0..(30 * SIM_HZ as u64) {
@@ -8857,11 +8874,11 @@ QUALIFY 2 300 3 3
             }
         }
         assert_ne!(c.player.car.pos, before.pos, "the car moved (the physics has no gate)");
-        assert_eq!(c.player.shadow_photo, Some(before), "with 5 the shadow is not redone");
+        assert_eq!(c.player.shadow_photo, Some(before.clone()), "with 5 the shadow is not redone");
         let box_ = c.shadow_box.expect("box");
         let sun = [-1753, -2433, 0];
         let ground = &c.player.ground;
-        let q0 = crate::car_shadow_bevy::photo_corners(&before, before.pos, ground, box_, sun, 0)
+        let q0 = crate::car_shadow_bevy::photo_corners(&before, before.pos, ground, box_, sun)
             .expect("corners");
         let q1 = crate::car_shadow_bevy::player_corners(&c.player, box_, sun).expect("corners");
         let d: [i32; 3] = std::array::from_fn(|i| (c.player.car.pos[i] >> 6) - (before.pos[i] >> 6));

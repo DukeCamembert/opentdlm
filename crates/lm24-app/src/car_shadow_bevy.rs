@@ -35,33 +35,39 @@ pub fn player_corners(
     box_: [i16; 6],
     sun: [i16; 3],
 ) -> Option<[[i32; 3]; 4]> {
-    player_corners_in_regions(e, box_, sun, 0)
+    player_photo_corners(e, box_, sun)
 }
 
-/// The same with the region bits `obj+0xd8`: with `0x4000` `CarBuildPosePlayer` does not stretch
-/// the box by the sun.
-pub fn player_corners_in_regions(
+/// The player's corners from its [`crate::simulation::ShadowPhoto`]; the region bits `obj+0xd8`
+/// are those of the photo (with `0x4000` `CarBuildPosePlayer` does not stretch the box by the sun,
+/// `0x441199`).
+pub fn player_photo_corners(
     e: &crate::simulation::RaceState,
     box_: [i16; 6],
     sun: [i16; 3],
-    regions: u32,
 ) -> Option<[[i32; 3]; 4]> {
-    photo_corners(e.shadow_photo.as_ref()?, e.car.pos, &e.ground, box_, sun, regions)
+    photo_corners(e.shadow_photo.as_ref()?, e.car.pos, &e.ground, box_, sun)
 }
 
-/// The corners of a car from the [`crate::simulation::ShadowPhoto`] of its last `CarBuildPose*`.
+/// The corners of a car from the [`crate::simulation::ShadowPhoto`] of its last `CarBuildPose*`
+/// that passed the `+0x550` gate. They are computed once, with that step's position, orientation
+/// and regions and with the `sun` of the first drawing that sees the photo (that of the step's
+/// frame), and kept relative to the car (`O+0x98..0xb0`); each drawing adds the current `pos`.
 pub fn photo_corners(
     f: &crate::simulation::ShadowPhoto,
     pos: [i32; 3],
     ground: &[lm24_engine::ground::GroundTriangle],
     box_: [i16; 6],
     sun: [i16; 3],
-    regions: u32,
 ) -> Option<[[i32; 3]; 4]> {
-    let probe = f.probe.as_ref().map(Option::as_ref);
-    let c = corners_in(f.wheels.as_ref(), f.pos, f.orient, ground, probe, box_, sun, regions)?;
-    let d: [i32; 3] = std::array::from_fn(|i| (pos[i] >> 6) - (f.pos[i] >> 6));
-    Some(c.map(|v| [0, 1, 2].map(|i| v[i] + d[i])))
+    let rel = f.relative_corners(|| {
+        let probe = f.probe.as_ref().map(Option::as_ref);
+        let base = f.pos.map(|v| v >> 6);
+        let c = corners_in(f.wheels.as_ref(), f.pos, f.orient, ground, probe, box_, sun, f.regions_d8)?;
+        Some(c.map(|v| [0, 1, 2].map(|i| v[i] - base[i])))
+    })?;
+    let p = pos.map(|v| v >> 6);
+    Some(rel.map(|v| [0, 1, 2].map(|i| v[i] + p[i])))
 }
 
 /// The 4 corners of the shadow of any car. `CarBuildPosePlayer` (`0x441170`) and `CarBuildPoseAi`
@@ -152,12 +158,12 @@ pub fn car_bits(c: &crate::race::Race, car: &lm24_data::car_sim::CarState) -> u3
 pub fn corners_of_all(c: &crate::race::Race, sun: [i16; 3]) -> Vec<Option<[[i32; 3]; 4]>> {
     let mut all: Vec<Option<[[i32; 3]; 4]>> = Vec::with_capacity(1 + c.ai.len());
     all.push(c.shadow_box.filter(|_| !c.without_player()).and_then(|box_| {
-        player_corners_in_regions(&c.player, box_, sun, car_bits(c, &c.player.car))
+        player_photo_corners(&c.player, box_, sun)
     }));
     for (k, a) in c.ai.iter().enumerate() {
         all.push(c.shadow_box_of(k + 1).and_then(|box_| {
             let f = a.shadow_photo.as_ref()?;
-            photo_corners(f, a.car.pos, &c.player.ground, box_, sun, car_bits(c, &a.car))
+            photo_corners(f, a.car.pos, &c.player.ground, box_, sun)
         }));
     }
     all
@@ -338,5 +344,55 @@ mod tests {
         assert_eq!(advance(Vec3::new(0.0, 0.0, 1.0), eye, front, 0.1), None);
         let b = advance(Vec3::new(0.0, 0.0, -0.11), eye, front, 0.1).unwrap();
         assert!((b.z + 0.1).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::photo_corners;
+    use crate::simulation::ShadowPhoto;
+
+    const ORIENT: [i16; 9] = [-2941, -5, 2852, -9, 4095, -5, -2854, -8, -2940];
+    const BOX_: [i16; 6] = [-156, 156, -49, 84, -318, 439];
+    const SUN_A: [i16; 3] = [-1753, -2433, 0];
+    const SUN_B: [i16; 3] = [1753, -2433, 0];
+
+    /// A car 100 u above `O+0xca` (`-32768`), with no wheel on the ground and no body probe face:
+    /// `CarBuildPose*` uses the horizontal plane of the minimum ground (`0x43661e..0x436660`).
+    fn photo(regions_d8: u32) -> ShadowPhoto {
+        let mut car = lm24_data::car_sim::CarState::at_rest();
+        car.pos = [500 << 6, (-32768 + 100) << 6, -300 << 6];
+        car.orient = ORIENT;
+        ShadowPhoto::from(Some([None; 4]), Some(None), &car, regions_d8)
+    }
+
+    /// The corners `O+0x98..0xb0` are computed once, with the sun of the first drawing (that of the
+    /// step's frame), and kept relative to the car: another sun does not change them and the
+    /// current position only moves them.
+    #[test]
+    fn corners_keep_the_step_sun_and_move_with_the_car() {
+        let f = photo(0);
+        let a = photo_corners(&f, f.pos, &[], BOX_, SUN_A).expect("corners");
+        let b = photo(0);
+        let b = photo_corners(&b, b.pos, &[], BOX_, SUN_B).expect("corners");
+        assert_ne!(a, b, "the sun stretches the box (without 0x4000)");
+        assert_eq!(photo_corners(&f, f.pos, &[], BOX_, SUN_B), Some(a), "those of the 1st sun stay");
+        let mut p = f.pos;
+        p[0] += 10 << 6;
+        p[2] -= 3 << 6;
+        let moved = photo_corners(&f, p, &[], BOX_, SUN_B).expect("corners");
+        assert_eq!(moved, a.map(|v| [v[0] + 10, v[1], v[2] - 3]));
+    }
+
+    /// The regions are those of the photo (the `CarRegionFlags` of the start of the step): with
+    /// `0x4000` the box is not stretched by the sun (`0x436519`).
+    #[test]
+    fn photo_regions_decide_the_sun() {
+        let a = photo(0x4000);
+        let b = photo(0x4000);
+        assert_eq!(
+            photo_corners(&a, a.pos, &[], BOX_, SUN_A),
+            photo_corners(&b, b.pos, &[], BOX_, SUN_B)
+        );
     }
 }

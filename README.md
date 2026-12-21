@@ -100,6 +100,10 @@ game's six languages (English, French, German, Spanish, Italian, Portuguese).
 | CD Drive | *Sound Options*, with *Audio CD* | Automatic, or a drive with audio tracks | Picks the drive the music CD is read from. |
 | Pause Music | *Sound Options* | **On**, Off | The original keeps the music playing in the pause menu. |
 | Channels | *Sound Options* | The original's choices, plus Unlimited | With Unlimited no engine or effect is cut off on a full grid. |
+| Car Detail | *Video Detail Options* | Low, Medium, High, **Max** | Max draws every car with its finest model, shadow and glow at any distance. Low, Medium and High are the original's. |
+| HD Sky | *Video Detail Options* | **Off**, On | Uses `sky4.dat` from the installation: the same sky at twice the resolution. The original ships it but never uses it. |
+| V-Sync | *Video Detail Options* | **Off**, On | Each frame waits for the monitor, so the image does not tear. |
+| Frame Limit | *Video Detail Options* | **Off**, 30, 60, 75, 120, 144, 165, 240 | A ceiling on frames per second, in the menus and in races. |
 
 ### Other changes
 
@@ -119,7 +123,8 @@ game's six languages (English, French, German, Spanish, Italian, Portuguese).
 - **FPS counter.** F12 shows and hides the frames drawn per second and, during a race, the race
   steps per second in the top-right corner. 30 steps per second is real time; below that the
   computer cannot keep up and the race slows down. `LM24_FPS=1` starts with it shown, and every
-  5 s a `fps:` line goes to the log.
+  5 s a `fps:` line goes to the log. Each frame slower than 33 ms writes a `fps: slow frame` line
+  with the time of the race, the HUD and the rest.
 - **Saves** live in `%LOCALAPPDATA%` instead of the game folder.
 
 ## Building from source

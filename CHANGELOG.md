@@ -3,7 +3,7 @@
 What changed in each release. The release workflow copies the section of the release's tag into
 the release notes. The same history is on the [wiki](https://github.com/DukeCamembert/opentdlm/wiki/Version-history).
 
-## v0.1.3 (unreleased)
+## v0.1.3 (2026-12-21)
 
 ### Improvements over the original
 
@@ -15,7 +15,19 @@ the release notes. The same history is on the [wiki](https://github.com/DukeCame
   High behave as in the original (see below).
 - **FPS counter.** F12 shows the frames drawn per second and, during a race, the race steps per
   second (30 = real time). `LM24_FPS=1` starts with it shown; every 5 s a `fps:` line goes to the
-  log.
+  log, and each frame slower than 33 ms writes a `fps: slow frame` line with the time of the race,
+  the HUD and the rest.
+- **V-Sync and Frame Limit.** Two new lines in Video Detail Options, both Off by default as in the
+  original. V-Sync makes each frame wait for the monitor (no tearing). Frame Limit caps the frames
+  per second at 30, 60, 75, 120, 144, 165 or 240, in the menus and in races. `LM24_RES` no longer
+  switches V-Sync on; the menu line decides.
+
+### Performance
+
+- **Fewer redraws between race steps.** The race runs at 30 steps per second and the screen is
+  drawn more often. The HUD is no longer rebuilt when it has not changed, and the car lights,
+  shadows, glow, particles, tyre marks, rain, fog and dents are only redrawn after a race step.
+  What is shown does not change.
 
 ### Fixes
 

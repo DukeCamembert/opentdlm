@@ -4988,7 +4988,8 @@ fn settle_ai_car(
                     c.body_probe,
                     &c.car,
                     c.regions_d8,
-                ));
+                )
+                .inherit(c.shadow_photo.as_ref()));
         }
     }
     ai_car_progress(c, player);
@@ -5187,7 +5188,8 @@ fn ai_car_body(
                         c.body_probe,
                         &c.car,
                         c.regions_d8,
-                    ));
+                    )
+                    .inherit(c.shadow_photo.as_ref()));
             }
         }
         // What can be observed.

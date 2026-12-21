@@ -41,6 +41,7 @@ pub fn player_corners(
 /// The player's corners from its [`crate::simulation::ShadowPhoto`]; the region bits `obj+0xd8`
 /// are those of the photo (with `0x4000` `CarBuildPosePlayer` does not stretch the box by the sun,
 /// `0x441199`).
+#[cfg(test)]
 pub fn player_photo_corners(
     e: &crate::simulation::RaceState,
     box_: [i16; 6],
@@ -53,6 +54,7 @@ pub fn player_photo_corners(
 /// that passed the `+0x550` gate. They are computed once, with that step's position, orientation
 /// and regions and with the `sun` of the first drawing that sees the photo (that of the step's
 /// frame), and kept relative to the car (`O+0x98..0xb0`); each drawing adds the current `pos`.
+#[cfg(test)]
 pub fn photo_corners(
     f: &crate::simulation::ShadowPhoto,
     pos: [i32; 3],
@@ -60,12 +62,36 @@ pub fn photo_corners(
     box_: [i16; 6],
     sun: [i16; 3],
 ) -> Option<[[i32; 3]; 4]> {
-    let rel = f.relative_corners(|| {
+    read_corners(f, pos, ground, box_, sun, WhichCorners::Shadow)
+}
+
+/// What is read from the photo: the shadow corners of this step, or the object's (with
+/// `O+0xb8 = 0` the earlier ones stay, which the light glow reads).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhichCorners {
+    Shadow,
+    Object,
+}
+
+/// [`photo_corners`], or with [`WhichCorners::Object`] the corners the object keeps.
+pub fn read_corners(
+    f: &crate::simulation::ShadowPhoto,
+    pos: [i32; 3],
+    ground: &[lm24_engine::ground::GroundTriangle],
+    box_: [i16; 6],
+    sun: [i16; 3],
+    which: WhichCorners,
+) -> Option<[[i32; 3]; 4]> {
+    let compute = || {
         let probe = f.probe.as_ref().map(Option::as_ref);
         let base = f.pos.map(|v| v >> 6);
         let c = corners_in(f.wheels.as_ref(), f.pos, f.orient, ground, probe, box_, sun, f.regions_d8)?;
         Some(c.map(|v| [0, 1, 2].map(|i| v[i] - base[i])))
-    })?;
+    };
+    let rel = match which {
+        WhichCorners::Shadow => f.relative_corners(compute),
+        WhichCorners::Object => f.object_corners(compute),
+    }?;
     let p = pos.map(|v| v >> 6);
     Some(rel.map(|v| [0, 1, 2].map(|i| v[i] + p[i])))
 }
@@ -155,15 +181,21 @@ pub fn car_bits(c: &crate::race::Race, car: &lm24_data::car_sim::CarState) -> u3
 }
 
 /// The corners (`O+0x98..0xb0`, in `u` in world space) of each car, the player first.
-pub fn corners_of_all(c: &crate::race::Race, sun: [i16; 3]) -> Vec<Option<[[i32; 3]; 4]>> {
+/// `which`: the shadow reads only those of the step; the light glow reads the object's.
+pub fn corners_of_all(
+    c: &crate::race::Race,
+    sun: [i16; 3],
+    which: WhichCorners,
+) -> Vec<Option<[[i32; 3]; 4]>> {
     let mut all: Vec<Option<[[i32; 3]; 4]>> = Vec::with_capacity(1 + c.ai.len());
     all.push(c.shadow_box.filter(|_| !c.without_player()).and_then(|box_| {
-        player_photo_corners(&c.player, box_, sun)
+        let j = &c.player;
+        read_corners(j.shadow_photo.as_ref()?, j.car.pos, &j.ground, box_, sun, which)
     }));
     for (k, a) in c.ai.iter().enumerate() {
         all.push(c.shadow_box_of(k + 1).and_then(|box_| {
             let f = a.shadow_photo.as_ref()?;
-            photo_corners(f, a.car.pos, &c.player.ground, box_, sun)
+            read_corners(f, a.car.pos, &c.player.ground, box_, sun, which)
         }));
     }
     all
@@ -229,7 +261,7 @@ pub fn draw_shadow(
     let sun = drawing
         .as_deref()
         .map_or([0; 3], FrameDrawing::sun_direction);
-    let mut all = corners_of_all(&race.0, sun);
+    let mut all = corners_of_all(&race.0, sun, WhichCorners::Shadow);
     // `RaceRender` only draws the shadow of the cars in the visible list (`0x458d81`).
     if let Some(d) = drawing.as_deref() {
         for (_, s) in all.iter_mut().enumerate().filter(|(k, _)| d.not_if_draws(*k)) {
@@ -349,7 +381,7 @@ mod tests {
 
 #[cfg(test)]
 mod photo_tests {
-    use super::photo_corners;
+    use super::{photo_corners, read_corners, WhichCorners};
     use crate::simulation::ShadowPhoto;
 
     const ORIENT: [i16; 9] = [-2941, -5, 2852, -9, 4095, -5, -2854, -8, -2940];
@@ -382,6 +414,33 @@ mod photo_tests {
         p[2] -= 3 << 6;
         let moved = photo_corners(&f, p, &[], BOX_, SUN_B).expect("corners");
         assert_eq!(moved, a.map(|v| [v[0] + 10, v[1], v[2] - 3]));
+    }
+
+    /// With `O+0xb8 = 0` (the car more than `0x5c8` above the minimum ground, with no probe face)
+    /// `CarBuildPose*` does not rewrite `O+0x98..0xb0`: the shadow is not drawn, but the light glow
+    /// (`FUN_004150f0`) reads the corners that stayed, which move with the car.
+    #[test]
+    fn without_shadow_the_glow_reads_the_corners_that_stayed() {
+        let before = photo(0);
+        let a = photo_corners(&before, before.pos, &[], BOX_, SUN_A).expect("corners");
+        let mut car = lm24_data::car_sim::CarState::at_rest();
+        car.pos = [520 << 6, (-32768 + 0x5c8 + 10) << 6, -300 << 6];
+        car.orient = ORIENT;
+        let high = ShadowPhoto::from(Some([None; 4]), Some(None), &car, 0).inherit(Some(&before));
+        assert_eq!(photo_corners(&high, high.pos, &[], BOX_, SUN_A), None, "without shadow");
+        let b = read_corners(&high, high.pos, &[], BOX_, SUN_A, WhichCorners::Object).expect("object");
+        let d = [20, 0x5c8 + 10 - 100, 0];
+        assert_eq!(b, a.map(|v| [v[0] + d[0], v[1] + d[1], v[2] + d[2]]));
+        // The next photo, also without a shadow, inherits the same (the chain is not lost).
+        let other = ShadowPhoto::from(Some([None; 4]), Some(None), &car, 0).inherit(Some(&high));
+        assert_eq!(read_corners(&other, other.pos, &[], BOX_, SUN_A, WhichCorners::Object), Some(b));
+        // Without a previous photo (the 1st step, without a shadow) the corners of the new object
+        // stay, at zero: all four at the car's point.
+        let without = ShadowPhoto::from(Some([None; 4]), Some(None), &car, 0).inherit(None);
+        let p = car.pos.map(|v| v >> 6);
+        assert_eq!(read_corners(&without, without.pos, &[], BOX_, SUN_A, WhichCorners::Object), Some([p; 4]));
+        // The shadow still is not drawn.
+        assert_eq!(read_corners(&without, without.pos, &[], BOX_, SUN_A, WhichCorners::Shadow), None);
     }
 
     /// The regions are those of the photo (the `CarRegionFlags` of the start of the step): with

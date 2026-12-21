@@ -743,9 +743,16 @@ pub fn lights_glows(
         let top = gt.up().as_vec3();
         let dist = (pp.near * 4.0).max(1e-4);
         let sun = d.sun_direction();
-        let corners = crate::car_shadow_bevy::corners_of_all(c, sun);
+        // The shadow already computed them this frame (the photo's `OnceLock`); here the object's
+        // are read.
+        let corners = crate::car_shadow_bevy::corners_of_all(
+            c,
+            sun,
+            crate::car_shadow_bevy::WhichCorners::Object,
+        );
         for (i, f) in d.headlights.iter().enumerate() {
-            // `body+0x9a`/`+0xaa`: the height of corners 0 and 2 of the shadow.
+            // `body+0x9a`/`+0xaa`: the height of corners 0 and 2 of the object (`FUN_004150f0` does
+            // not look at `O+0xb8`: without a shadow in this step the earlier corners stay).
             let Some(Some(k4)) = corners.get(i) else { continue };
             let covered = if i == 0 {
                 crate::simulation_step::outside_track(crate::car_shadow_bevy::car_bits(c, &c.player.car))

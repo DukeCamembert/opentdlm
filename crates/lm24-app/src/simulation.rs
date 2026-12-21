@@ -143,6 +143,10 @@ pub struct ShadowPhoto {
     pub regions_d8: u32,
     /// The corners relative to `pos >> 6`, or `None` (`O+0xb8 = 0`); empty = not drawn yet.
     corners: std::sync::OnceLock<Option<[[i32; 3]; 4]>>,
+    /// The corners the object already had before this step ([`ShadowPhoto::inherit`]): with
+    /// `O+0xb8 = 0`, `CarBuildPose*` does not rewrite `O+0x98..0xb0` (`0x4364f0`, l. 172–175), and
+    /// the light glow (`FUN_004150f0`, `body+0x9a/+0xaa`) reads these.
+    previous: Option<[[i32; 3]; 4]>,
 }
 
 /// Two photos are the same if `CarBuildPose*` used the same; the corners follow from that.
@@ -170,7 +174,35 @@ impl ShadowPhoto {
             orient: car.orient,
             regions_d8,
             corners: std::sync::OnceLock::new(),
+            previous: None,
         }
+    }
+
+    /// Keeps the corners the object had in the `previous` photo (its own, if already computed and
+    /// with a shadow, else those it inherited). The corners are computed every frame for every car
+    /// (`corners_of_all`), so the previous photo already has them, unless two steps ran without a
+    /// drawing between them.
+    ///
+    /// Without a `previous` photo (the car's 1st step) the corners of the newly created object
+    /// stay: `ReadTrackMeshRecords` allocates it with the typed `X2C_NEW` (`0x456d6b`/`0x456e9c`/
+    /// `0x45701e`), which zeroes it (`xrMM_SetNil` = `memset 0`), and only `CarBuildPose*` writes
+    /// `+0x98..0xb6`. Corners at 0 = at the car's height.
+    #[must_use]
+    pub fn inherit(mut self, previous: Option<&ShadowPhoto>) -> Self {
+        self.previous = match previous {
+            None => Some([[0; 3]; 4]),
+            Some(a) => a.corners.get().copied().flatten().or(a.previous),
+        };
+        self
+    }
+
+    /// The object's corners (`O+0x98..0xb0`): those of this step, or with `O+0xb8 = 0` those left
+    /// from before. The shadow does not use them in that case (it is not drawn); the light glow does.
+    pub fn object_corners(
+        &self,
+        compute: impl FnOnce() -> Option<[[i32; 3]; 4]>,
+    ) -> Option<[[i32; 3]; 4]> {
+        self.relative_corners(compute).or(self.previous)
     }
 
     /// The stored corners; on the first call they are computed with `compute` (the frame's sun).
@@ -2675,7 +2707,8 @@ impl RaceState {
                     self.body_probe,
                     &self.car,
                     self.regions_d8,
-                ));
+                )
+                .inherit(self.shadow_photo.as_ref()));
             }
         }
 

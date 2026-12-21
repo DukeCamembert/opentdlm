@@ -268,7 +268,9 @@ pub struct Engine {
     pub regime: i32,
     /// Reading point, in source samples.
     pub cursor: f64,
-    /// Last distance to the listener; its change gives the "doppler".
+    /// Last distance to the listener; its change gives the "doppler". **Improvement over the
+    /// original**: `sound.dll` only applies the adjustment on `PlaySample`; here a voice without a
+    /// request measures it between blocks ([`Self::delta_adjustment`]).
     pub last_distance: f32,
     /// Pitch adjustment of the last request (`_DAT_10019208`, `FUN_10003500`; `1.0` without
     /// `+0x10`). `None` = measured between blocks from the distance ([`Self::delta_adjustment`]).
@@ -345,7 +347,9 @@ impl Engine {
     }
 
     /// The delta adjustment ("doppler") for distance `now`, compared with the last one. `1.0`
-    /// without a previous reading, without change, or if the sound does not use it.
+    /// without a previous reading, without change, or if the sound does not use it. **Improvement
+    /// over the original** (the original only adjusts on `PlaySample`, from the `p2` of
+    /// `SetSoundPos`).
     pub fn delta_adjustment(&self, now: f32) -> f32 {
         if !self.use_adjustment || self.last_distance == 0.0 {
             return 1.0;
@@ -635,7 +639,7 @@ pub struct PlayingVoice {
     pub in_heard: bool,
     /// Reading point, in source samples.
     pub cursor: f64,
-    /// Last distance to the listener (for the delta adjustment).
+    /// Last distance to the listener (for the delta adjustment; **improvement over the original**).
     pub last_distance: f32,
     /// Everything was played (only without repeat).
     pub finished: bool,
@@ -735,7 +739,8 @@ impl PlayingVoice {
         self.key.is_some() && self.repeat && self.without_request >= STOP_VOICE
     }
 
-    /// The delta adjustment ("doppler") for distance `now`.
+    /// The delta adjustment ("doppler") for distance `now` (**improvement over the original**: the
+    /// original only adjusts on `PlaySample`).
     pub fn delta_adjustment(&self, now: f32) -> f32 {
         if !self.use_adjustment || self.in_heard || self.last_distance == 0.0 {
             return 1.0;

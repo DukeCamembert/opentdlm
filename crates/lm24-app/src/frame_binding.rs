@@ -674,8 +674,8 @@ impl FrameEffects for AppEffects<'_> {
                     &mut requests,
                 );
                 if let Some(sound) = self.sound.as_deref_mut() {
-                    for (i, id, volume, pos) in requests.0 {
-                        sound.play_emitter(i, id, volume, pos);
+                    for (i, id, volume, pos, delta) in requests.0 {
+                        sound.play_emitter(i, id, volume, pos, delta);
                     }
                 }
             }
@@ -2237,16 +2237,18 @@ pub fn smoke(seconds: f32) -> i32 {
 
 
 /// The requests of `FUN_00429990` in order: the `SetSoundPos` of each voice and the `PlaySample`
-/// that follows.
+/// that follows (the voice, the sample, the volume, the record position in `u`, and the `delta`
+/// of `SetSoundPos`).
 #[derive(Default)]
-struct EmitterRequests(Vec<(usize, u32, i32, [i32; 3])>, [i32; 3]);
+struct EmitterRequests(Vec<(usize, u32, i32, [i32; 3], i32)>, [i32; 3], i32);
 
 impl crate::frame::PositionalSound for EmitterRequests {
-    fn position(&mut self, _voice: usize, pos: [i32; 3], _delta: i32) {
+    fn position(&mut self, _voice: usize, pos: [i32; 3], delta: i32) {
         self.1 = pos;
+        self.2 = delta;
     }
     fn play(&mut self, voice: usize, id: u32, volume: i32) {
-        self.0.push((voice, id, volume, self.1));
+        self.0.push((voice, id, volume, self.1, self.2));
     }
 }
 

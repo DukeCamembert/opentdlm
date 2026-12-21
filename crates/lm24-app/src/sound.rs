@@ -687,8 +687,17 @@ impl Sound {
     }
 
     /// A track emitter (`FUN_00429990` `0x429a1a..0x429a31`): `SoundSetSoundPos(&record, delta)`
-    /// and `PlaySample`.
-    pub fn play_emitter(&mut self, i: usize, sample: u32, volume: i32, pos_u: [i32; 3]) -> bool {
+    /// and `PlaySample`. Frequency 0 means "leave it", so the `delta` does not change the emitter,
+    /// but it stays in `p2` (`DAT_10019248`) for the next request, as in the original.
+    pub fn play_emitter(
+        &mut self,
+        i: usize,
+        sample: u32,
+        volume: i32,
+        pos_u: [i32; 3],
+        delta: i32,
+    ) -> bool {
+        self.position(delta);
         if self.paused {
             return false;
         }
@@ -2152,7 +2161,9 @@ mod tests {
     fn crowd_plays_sample_50_in_emitter() {
         let mut sound = test_sound();
         sound.scene.log_effect(50, vec![5_000; 4_000], 22_050);
-        assert!(sound.play_emitter(3, 50, crate::frame::EMITTER_VOLUME, [10, 20, 30]));
+        assert!(sound.play_emitter(3, 50, crate::frame::EMITTER_VOLUME, [10, 20, 30], -7));
+        // The emitter's `SetSoundPos` leaves the `delta` in `p2` for the next request.
+        assert_eq!(sound.scene.p2, -7);
         let key = Some((emitter_handle(3), 50));
         let v = sound.scene.voices.iter().find(|v| v.key == key).expect("the voice of the crowd");
         assert_eq!(v.sample_volume, 0x3e80);

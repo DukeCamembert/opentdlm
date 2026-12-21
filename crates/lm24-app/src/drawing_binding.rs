@@ -621,6 +621,9 @@ pub struct DrawingBinding {
     pub visible: Vec<VisibleObject>,
     /// The car of the `Scene` that each object of the list matches (`None` = none).
     pub object_car: Vec<Option<usize>>,
+    /// Every object [`Self::fill_cars`] received (without the 32 limit): [`Self::order_the_list`]
+    /// takes each frame's list from them.
+    all: Vec<(Option<usize>, VisibleObject)>,
     /// `+0x44` of the list objects that are not cars, by position (stamp of the last
     /// `DrawObjectSprites`, `0x45faaf`/`0x45fac0`: `= 0x6fd860`; `−1` at restart).
     stamps: Vec<i32>,
@@ -678,19 +681,34 @@ impl DrawingBinding {
         &mut self,
         items: impl IntoIterator<Item = (Option<usize>, VisibleObject)>,
     ) -> usize {
+        self.all = items.into_iter().filter(|(_, o)| o.common_class).collect();
         self.visible.clear();
         self.object_car.clear();
-        for (car, o) in items {
-            if self.visible.len() >= VISIBLE_MAX_LIST {
-                break;
-            }
-            if o.common_class {
-                self.visible.push(o);
-                self.object_car.push(car);
-            }
+        for (car, o) in self.all.iter().take(VISIBLE_MAX_LIST) {
+            self.visible.push(o.clone());
+            self.object_car.push(*car);
         }
         self.stamps.resize(self.visible.len(), -1);
         self.visible.len()
+    }
+
+    /// The visible list of this frame (`0x6fd44c`), in `RaceRender` order: only the objects of the
+    /// given `cars` (the ones `PrepareObjectModel` added, [`crate::frame_binding`]), in that order,
+    /// at most 32. Each one's position is the `i` of `(i + 0x6fd860) & 3` in the object loop. A car
+    /// without an object in [`Self::fill_cars`] is skipped.
+    pub fn order_the_list(&mut self, cars: &[usize]) {
+        self.visible.clear();
+        self.object_car.clear();
+        for &c in cars {
+            if self.visible.len() >= VISIBLE_MAX_LIST {
+                break;
+            }
+            if let Some((car, o)) = self.all.iter().find(|(k, _)| *k == Some(c)) {
+                self.visible.push(o.clone());
+                self.object_car.push(*car);
+            }
+        }
+        self.stamps.resize(self.visible.len(), -1);
     }
 
     /// `FUN_00420b70` at restart: `+0x44 = −1` on every object (`0x420c20`/`0x420c64`).
@@ -1679,6 +1697,44 @@ mod tests {
             }
         }
         assert_eq!(times, vec![3, 7]);
+    }
+
+    /// The `i` of the 1-in-4 is the position in this frame's `PrepareObjectModel` list: with the
+    /// player out of the list, car 1 moves to position 0 and is lit on frames `f & 3 == 0`.
+    #[test]
+    fn the_cadence_counts_the_position_in_the_frame_list() {
+        let scene = scene_with_cars();
+        let data = TrackData::from_track(&track_3x3(), LOD_OMISSO);
+        let mut l = DrawingBinding::new(DrawingConfig::default(), data);
+        l.fill_cars(car_visible(&scene));
+        let cam = camera(0, 0, 4096);
+        let rel = ClockOutput::default();
+        let rg: Vec<Vec<[i32; 4]>> = Vec::new();
+        let mut f = 0i64;
+        let times = |l: &mut DrawingBinding, f: &mut i64| {
+            let mut v = Vec::new();
+            for _ in 0..8 {
+                let before = *f;
+                let mut e = basic_state(&cam, &rel, &rg);
+                e.frame = *f;
+                *f = l.frame(&mut e);
+                if l.cars_in_glow_cadence().contains(&1) {
+                    v.push(before);
+                }
+            }
+            v
+        };
+        // Both in the list: 1 at position 1.
+        l.order_the_list(&[0, 1]);
+        assert_eq!(l.object_car, vec![Some(0), Some(1)]);
+        assert_eq!(times(&mut l, &mut f), vec![3, 7]);
+        // Only 1 (the player hidden or off screen): position 0.
+        l.order_the_list(&[1]);
+        assert_eq!(l.object_car, vec![Some(1)]);
+        assert_eq!(times(&mut l, &mut f), vec![8, 12]);
+        // A car without an object is skipped.
+        l.order_the_list(&[9, 1]);
+        assert_eq!(l.object_car, vec![Some(1)]);
     }
 
     fn scene_with_cars() -> Scene {

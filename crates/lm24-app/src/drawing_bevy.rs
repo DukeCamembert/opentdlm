@@ -63,6 +63,19 @@ pub struct FrameDrawing {
     pub hidden_cars: Vec<usize>,
     /// The opponents left out of the visible list `0x6fd44c` of this frame (mesh box off screen).
     pub outside_view: Vec<usize>,
+    /// The visible list `0x6fd44c` of this frame (the cars `PrepareObjectModel` added, in the order
+    /// of the table `DAT_004bd410`; `0` = the player, `k` = opponent `k − 1`): each one's position
+    /// is the `i` of the 1-in-4 of the object loop. `None` = no race frame (tests, the name screen)
+    /// or with the debug camera: every `Scene` car stays.
+    pub visible_list: Option<Vec<usize>>,
+    /// The debug camera (`LM24_CAM_FREE`, the pack) is on: the view is not the frame's and nothing
+    /// is cut.
+    pub view_without_cut: bool,
+    /// The camera car (`DAT_004bc634`; `0` = the player, `k` = opponent `k − 1`): `RaceFrame` sets
+    /// `0x6fd778 = *(DAT_004bc634 + 0x554)` before each `RaceRender` (`0x451467..0x451472`,
+    /// `0x451a6d..0x451a78`), and the object loop (`0x458bc0`, `0x458c8d`, `FUN_00459550`
+    /// `0x459860`) and the particle step compare against it.
+    pub camera_car: usize,
     pub link: DrawingBinding,
     pub frame_link: FrameBinding,
     pub scene: Scene,
@@ -166,7 +179,7 @@ impl FrameDrawing {
     /// car. The step through the particle entries comes from the car LOD ([`Self::lod_level`]):
     /// `+0xe0 + 2`, plus 1 off the camera car, and with 5 the car draws no particles
     /// (`FUN_004062d0` `0x4063be..0x4063de`; `lm24_data::race_drawing::effect_step`). The camera car
-    /// is `0` (the player), as the `is_camera` of the visible list.
+    /// is [`Self::camera_car`].
     pub fn turn_on_cars(
         &mut self,
         cars: &[Option<crate::branches::VisualCar>],
@@ -181,7 +194,7 @@ impl FrameDrawing {
             .enumerate()
             .map(|(n, c)| {
                 let level = levels.get(n).copied().unwrap_or(0) as i32;
-                let step = lm24_data::race_drawing::effect_step(level, n == 0);
+                let step = lm24_data::race_drawing::effect_step(level, n == self.camera_car);
                 match (c.as_ref(), step) {
                     (Some(c), Some(step)) => lm24_engine::particles::drawings(
                         &c.smoke,
@@ -227,6 +240,9 @@ impl FrameDrawing {
             demo_output: None,
             hidden_cars: Vec::new(),
             outside_view: Vec::new(),
+            visible_list: None,
+            view_without_cut: false,
+            camera_car: 0,
             link,
             frame_link: FrameBinding::new(FrameConfig::default(), Default::default()),
             scene,
@@ -332,15 +348,29 @@ impl FrameDrawing {
             // `0x6fe17c`: the `0x6fd860` of the last recomputation of the clock colours
             // (`0x466d5d`/`0x466d88`).
             self.link.frame_light = self.frame_link.clock.last_frame;
-            // The cars that do not enter the visible list (the player is always lit, as in
-            // `car_light::relight_cars`).
-            self.link.outside_list = self
-                .outside_view
-                .iter()
-                .chain(&self.hidden_cars)
-                .copied()
-                .filter(|&k| k != 0)
-                .collect();
+            if let Some(list) = &self.visible_list {
+                // The `PrepareObjectModel` list of this frame, in its order; the `model+0xe0` of
+                // each object is the car's LOD.
+                self.link.order_the_list(list);
+                for (o, car) in self.link.visible.iter_mut().zip(&self.link.object_car) {
+                    o.model_e0 = car.and_then(|c| self.lod_levels.get(c)).copied().unwrap_or(0);
+                }
+                self.link.outside_list.clear();
+            } else {
+                // Without the frame's list: every car stays, except those that do not enter (the
+                // player is always lit, as in `car_light::relight_cars`).
+                self.link.outside_list = self
+                    .outside_view
+                    .iter()
+                    .chain(&self.hidden_cars)
+                    .copied()
+                    .filter(|&k| k != 0)
+                    .collect();
+            }
+            // `obj == 0x6fd778`: the object of this frame's camera car.
+            for (o, car) in self.link.visible.iter_mut().zip(&self.link.object_car) {
+                o.is_camera = *car == Some(self.camera_car);
+            }
             self.frame = self.link.frame(&mut e);
             if let Some(g) = self.link.game_rng.take() {
                 self.frame_link.rng = g;
@@ -631,6 +661,23 @@ pub(crate) mod tests {
         assert!(f.smoke[2].is_empty());
         assert!(f.headlights[0].on && f.headlights[0].intensity == 200);
         assert!(!f.headlights[1].on && f.headlights[1].intensity == 0);
+    }
+
+    /// `obj == 0x6fd778`: the camera object in the list is the one of the frame's camera car (in
+    /// the demo it can be an opponent), not always the player's.
+    #[test]
+    fn the_camera_object_is_the_camera_car_one() {
+        let mut f = FrameDrawing::with_data(test_scene(), TrackData::default());
+        f.visible_list = Some(vec![0, 1]);
+        f.camera_car = 1;
+        f.execute_with(cam(), &ClockOutput::default(), None);
+        let camera: Vec<_> = f.link.visible.iter().map(|o| o.is_camera).collect();
+        assert_eq!(f.link.object_car, vec![Some(0), Some(1)]);
+        assert_eq!(camera, vec![false, true]);
+        f.camera_car = 0;
+        f.execute_with(cam(), &ClockOutput::default(), None);
+        let camera: Vec<_> = f.link.visible.iter().map(|o| o.is_camera).collect();
+        assert_eq!(camera, vec![true, false]);
     }
 
     #[test]

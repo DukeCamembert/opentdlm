@@ -318,72 +318,83 @@ impl<'a> AppEffects<'a> {
     /// they had. With Max (improvement) they all stay at 0.
     fn update_lod(&mut self) {
         let n = 1 + self.race.ai.len();
+        self.drawing.camera_car = self.camera_car();
+        let list = self.visible_list();
+        self.drawing.visible_list = (!self.drawing.view_without_cut).then(|| list.clone());
         let Some(thresholds) = self.drawing.lod_thresholds else {
             self.drawing.set_lod_levels(vec![0; n]);
             return;
         };
         let cam = self.view_camera();
-        let screen = self.view_screen();
-        let mask = self.camera_mask(&cam);
-        let box_j = self.race.mesh_box.unwrap_or_default();
-        let pn = self.race.path.node_track.as_ref();
         let mut levels = self.drawing.lod_levels.clone();
         levels.resize(n, 0);
-        let player = (!self.race.without_player()).then_some((0, &self.race.player.car, box_j));
-        let ai = self.race.ai.iter().enumerate().map(|(k, c)| {
-            (k + 1, &c.car, c.pieces.as_ref().map_or(box_j, |p| p.mesh_box))
-        });
-        for (i, car, box_) in player.into_iter().chain(ai) {
-            if self.drawing.this_hidden(i) {
-                continue;
-            }
-            let in_list = crate::object_visibility::car_in_list(
-                &cam,
-                car.pos,
-                &car.orient,
-                box_,
-                &screen,
-                0,
-                pn.and_then(|p| p.cell_regions.from_object(car.pos[0] >> 6, car.pos[2] >> 6)),
-                mask,
-            );
-            if in_list {
-                levels[i] =
-                    crate::object_visibility::lod_level(&cam, car.pos, thresholds, levels[i]);
-            }
+        for i in list {
+            let car = if i == 0 { &self.race.player.car } else { &self.race.ai[i - 1].car };
+            levels[i] = crate::object_visibility::lod_level(&cam, car.pos, thresholds, levels[i]);
         }
         self.drawing.set_lod_levels(levels);
     }
 
-    fn visible_opponents(&self) -> Vec<usize> {
+    /// The visible list `0x6fd44c` of this frame (`0` = the player, `k` = opponent `k − 1`). The
+    /// pre-pass of `RaceRender` (`0x458916..0x458a17`) walks the groups of `0x6fb78c` (one per loaded
+    /// model) and their children; `PrepareObjectModel` appends each object that passes (`0x45df4d`).
+    /// Only the track group (nothing enters) and one group per car (`FUN_00453a10`, in the order of
+    /// `DAT_006eac38`, the same as the table `DAT_004bd410`), where only the `BODY` is a child. So the
+    /// list is the cars in table order that pass `FUN_004135f0` ([`FrameDrawing::this_hidden`]) and
+    /// the screen test ([`crate::object_visibility::car_in_list`], which asks `0x6fd54c < 32`).
+    fn visible_list(&self) -> Vec<usize> {
         let cam = self.view_camera();
         let screen = self.view_screen();
         let box_j = self.race.mesh_box.unwrap_or_default();
         let pn = self.race.path.node_track.as_ref();
         let mask = self.camera_mask(&cam);
         let mut list = Vec::new();
-        for (k, c) in self.race.ai.iter().enumerate() {
-            if self.drawing.this_hidden(k + 1) {
+        for t in 0..self.race.n_in_table() {
+            let Some(i) = self.race.table_car(t) else {
+                continue;
+            };
+            if self.drawing.this_hidden(i) {
                 continue;
             }
-            let box_ = c.pieces.as_ref().map_or(box_j, |p| p.mesh_box);
+            let (car, box_) = if i == 0 {
+                (&self.race.player.car, box_j)
+            } else {
+                let Some(c) = self.race.ai.get(i - 1) else {
+                    continue;
+                };
+                (&c.car, c.pieces.as_ref().map_or(box_j, |p| p.mesh_box))
+            };
             if crate::object_visibility::car_in_list(
                 &cam,
-                c.car.pos,
-                &c.car.orient,
+                car.pos,
+                &car.orient,
                 box_,
                 &screen,
                 list.len(),
-                pn.and_then(|p| {
-                    p.cell_regions
-                        .from_object(c.car.pos[0] >> 6, c.car.pos[2] >> 6)
-                }),
+                pn.and_then(|p| p.cell_regions.from_object(car.pos[0] >> 6, car.pos[2] >> 6)),
                 mask,
             ) {
-                list.push(k + 1);
+                list.push(i);
             }
         }
         list
+    }
+
+    /// The camera car (`DAT_004bc634`): without a player or in the replay, the one the demo camera
+    /// follows; otherwise the player (`0`). `RaceFrame` copies its object to `0x6fd778` before each
+    /// `RaceRender` (`0x451472`, `0x451a78`).
+    fn camera_car(&self) -> usize {
+        let c = &*self.race;
+        if c.without_player() || c.replay_4bc816 {
+            c.table_car(self.drawing.demo.car_4bc634).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    /// The opponents of [`Self::visible_list`].
+    fn visible_opponents(&self) -> Vec<usize> {
+        self.visible_list().into_iter().filter(|&i| i != 0).collect()
     }
 
     pub fn new(
@@ -1063,7 +1074,7 @@ impl FrameEffects for AppEffects<'_> {
             let cars = self.race.camera_cars();
             // `DAT_006fd54c`: the cars that the last drawing saw (the fixed camera leaves an empty
             // place).
-            let visible = self.visible_opponents().len();
+            let visible = self.visible_list().len();
             let fog = lr::has_fog(&self.drawing.frame_link);
             let e = crate::demo_camera::DemoCameraInput {
                 cars: &cars,
@@ -1260,6 +1271,7 @@ impl AppEffects<'_> {
         let impacts = std::mem::take(&mut self.race.impact_sounds);
         let fireworks = std::mem::take(&mut self.race.smoke.fireworks.sounds);
         let from_pit = std::mem::take(&mut self.branches.pit_effects.sounds);
+        let camera_car = self.camera_car();
         let Some(sound) = self.sound.as_deref_mut() else {
             return;
         };
@@ -1312,12 +1324,9 @@ impl AppEffects<'_> {
                 _ => crate::sound::DISTANCE_OUTSIDE_SOUND,
             })
             .collect();
-        // `DAT_004bc634` and its `+0x26e4`, with the cut (`DAT_006fd414`).
-        let camera_slot = if without_player {
-            c.table_car(self.drawing.demo.car_4bc634)
-        } else {
-            Some(0)
-        };
+        // `DAT_004bc634` and its `+0x26e4` (`FUN_0047d270`): with the cut (`DAT_006fd414`) the
+        // camera car outside camera 3 gets `p2 = 0`. In the replay it is the one the camera follows.
+        let camera_slot = Some(camera_car);
         let cut = self.drawing.frame_link.cut_6fd414;
         let camera_outside_3 = self.camera_kind_26e4 != 3;
         let requests: Vec<(usize, i32, i32)> = crate::sound::sound_four(&dist)
@@ -2161,8 +2170,10 @@ pub(crate) fn frame_system(
     };
     // With the debug camera (`LM24_CAM_FREE`) the view is not that of the frame: nothing is
     // clipped.
-    if r.view.as_deref().is_some_and(|v| v.free || v.pack) {
+    drawing.view_without_cut = r.view.as_deref().is_some_and(|v| v.free || v.pack);
+    if drawing.view_without_cut {
         drawing.outside_view.clear();
+        drawing.visible_list = None;
     }
     drawing.hide_cars(hidden);
     let from_end = from_end.or(demo.map(|d| d.camera));
@@ -2456,8 +2467,37 @@ mod tests {
             fx.compute_camera();
         }
         assert_eq!(fx.visible_opponents(), vec![1]);
+        // The `PrepareObjectModel` list is in table order and has the player: with it at table
+        // index 2, opponent 1 (index 0) comes first.
+        fx.race.player_index_in_table = 2;
+        assert_eq!(fx.visible_list(), vec![1, 0]);
+        fx.race.player_index_in_table = 0;
+        assert_eq!(fx.visible_list(), vec![0, 1]);
         fx.drawing.hide_cars(vec![1]);
         assert!(fx.visible_opponents().is_empty());
+    }
+
+    /// `DAT_004bc634` (the drawing's `0x6fd778` and the car of `FUN_0047d270` in the sound): the
+    /// player in the race; in the replay, the car the demo camera follows.
+    #[test]
+    fn the_camera_car_in_the_replay_is_the_followed_one() {
+        let mut m = world();
+        m.race = simulation_binding::tests::race(3);
+        let fx = AppEffects::new(
+            &mut m.race,
+            &mut m.drawing,
+            &mut m.branches,
+            None,
+            &mut m.screen,
+            &mut m.doors,
+            1.0 / 60.0,
+        );
+        fx.drawing.demo.car_4bc634 = 2;
+        assert_eq!(fx.camera_car(), 0, "in the race it is the player");
+        fx.race.replay_4bc816 = true;
+        let followed = fx.race.table_car(2).unwrap();
+        assert_ne!(followed, 0);
+        assert_eq!(fx.camera_car(), followed);
     }
 
     #[test]

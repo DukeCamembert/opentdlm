@@ -16,8 +16,8 @@ the release notes. The same history is on the [wiki](https://github.com/DukeCame
   one frame per step.
 - **Max Draw Distance.** New line in Video Detail Options, on by default. The race draws the
   objects of the whole map and the cars at any distance, instead of the original's 17 cells of the
-  track grid ahead of the camera. The weather fog moves back with the range, as in the original's
-  formula. Set it to Off for the original's range.
+  track grid ahead of the camera. The weather fog does not change (it stays at
+  17 cells). Set it to Off for the original's range.
 
 ### Performance
 

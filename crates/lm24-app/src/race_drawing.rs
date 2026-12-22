@@ -271,6 +271,18 @@ pub fn lod_in_cells(lod: i32) -> i32 {
     lod / 5
 }
 
+/// **Improvement *Max Draw Distance*** (screen 8; not in the original): the `0x6fd7b8` that takes the
+/// range to the whole map. The frustum polygon goes `D` cells ahead of the camera, and from one grid
+/// cell to another there are never more than `width + height`; so that `D` (x 5, the scale of
+/// `0x6fd7b8`) catches every cell ahead, anywhere on the track. It never goes below the original's
+/// default (`0x55` = 17 cells). The 10x10 block of a steeply pitched camera (`GRID_PITCH_MAXIMUM`)
+/// stays as in the original. The 200-cell ceiling keeps the half width (`center_x · D · 0x2000 /
+/// focal`, [`frustum_quad`], already computed in `i64`) inside an `i32`.
+pub fn whole_map_lod(width: usize, height: usize) -> i32 {
+    let cells = (width + height).min(200) as i32;
+    (cells * 5).max(crate::drawing_binding::LOD_OMISSO)
+}
+
 /// The polygon P0..P3 (in cells) of `0x461c25..0x461dc6`. `cam`/`origin` in world units.
 pub fn frustum_quad(
     lod: i32,
@@ -288,13 +300,16 @@ pub fn frustum_quad(
         1
     };
     let (ux, uz) = (l(m[r][0]), l(m[r][2]));
+    // In `i64`: within the original's range (up to 20 cells) `esc · u` fits in an `i32` and the result
+    // is the same; with *Max Draw Distance* (`D` ≈ 138, `esc` ≈ 700,000) `esc · 4096` went past `2^31`,
+    // wrapped around and bent the polygon with the camera angle (flickering cells).
     let esc = if f_6ee074 == 0 {
         0
     } else {
-        f_6c9f58.wrapping_mul(lod2).wrapping_shl(13) / f_6ee074
+        (i64::from(f_6c9f58) * i64::from(lod2) << 13) / i64::from(f_6ee074)
     };
-    let hx = esc.wrapping_mul(ux) >> 12;
-    let hz = esc.wrapping_mul(uz) >> 12;
+    let hx = (esc * i64::from(ux) >> 12) as i32;
+    let hz = (esc * i64::from(uz) >> 12) as i32;
     let (dx, dz) = (cam[0] - origin[0], cam[1] - origin[1]);
     // The far point in world units; `h` (also in world units, `cx*D*0x2000/focal`) is added BEFORE
     // converting to cells.
@@ -761,6 +776,9 @@ mod tests {
     #[test]
     fn grid_lod_is_divided_per_5() {
         assert_eq!(lod_in_cells(0x55), 17);
+        // The improvement: the whole map (width + height), never less than the original.
+        assert_eq!(lod_in_cells(whole_map_lod(60, 78)), 138);
+        assert_eq!(whole_map_lod(3, 3), 0x55);
         assert_eq!(lod_in_cells(-7), -1);
         let mut g = grid(2, 1);
         g.lod = 0x55;
@@ -796,6 +814,15 @@ mod tests {
         let mn = [[-4096, 0, 0], [0, 4096, 0], [0, 0, 4096]];
         let qn = frustum_quad(85, [0x10000, 0x10000], [0, 0], mn, 320, 512);
         assert_eq!((qn[0][0], qn[3][0]), (7, 10));
+    }
+
+    #[test]
+    fn max_draw_distance_frustum_does_not_overflow() {
+        // D = 138: esc = 320*138*0x2000/512 = 706560; esc*4096 goes past 2^31 in i32.
+        let m = [[4096, 0, 0], [0, 4096, 0], [0, 0, 4096]];
+        let q = frustum_quad(138 * 5, [0x10000, 0x10000], [0, 0], m, 320, 512);
+        // far x = 65536 -> (65536 +- 706560) >> 13 = 94 / -79.
+        assert_eq!((q[1][0], q[2][0]), (94, -79));
     }
 
     #[test]

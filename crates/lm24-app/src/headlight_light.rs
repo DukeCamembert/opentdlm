@@ -5,11 +5,16 @@
 //!   `L = min(255, 0x6fd404 + headlight)` and `0x6fd404 = 0x6fd79c·4`. Faces with codes 1 and 7
 //!   (`0x4a7900[c] & 0x82`) are left out.
 //! - The headlight at a point is `FUN_00402310`.
+//!
+//! Here `0x6fd404` goes in the material colour and only the meshes near a headlight take the ratio
+//! `L / 0x6fd404`, which goes into the track colour table ([`TrackColors::ratio`]): the meshes do not
+//! change.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use lm24_render_bevy::{raw_color, TrackCell, Darken, MaterialsThatDarken, EdgePanel};
+use lm24_render_bevy::track_colors::{TrackColors, TrackMaterial};
+use lm24_render_bevy::{raw_color, CellColor, TrackCell, Darken, MaterialsThatDarken, EdgePanel};
 
 use crate::drawing_bevy::{FrameDrawing, HeadlightToDraw};
 use crate::car_lights::{whole_light, CarLight};
@@ -114,9 +119,7 @@ fn vertex_light(fd404: i32, lit: &[Lit], p: [i32; 3]) -> i32 {
 pub struct Kept {
     /// The `0x6fd404` and the panel tint that the materials have.
     in_materials: (Option<i32>, Option<[u8; 3]>),
-    /// The source colours of the cell meshes already lit, and the clock light they were painted
-    /// with.
-    cells: HashMap<Entity, (Vec<[f32; 4]>, Option<crate::track_light::LightKey>)>,
+    /// The track meshes with the headlight ratio in the table.
     lit_cells: Vec<Entity>,
     /// The lit panels: the shared mesh and their own.
     panels: HashMap<Entity, (Handle<Mesh>, Handle<Mesh>)>,
@@ -130,22 +133,24 @@ fn in_u(p: [f32; 3]) -> [i32; 3] {
     p.map(|v| (v * 4096.0).round() as i32)
 }
 
+/// How many track meshes [`light_track`] has rewritten in the table (for measurements).
+pub static HEADLIGHT_MESHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[allow(clippy::too_many_arguments)]
 pub fn light_track(
     drawing: Option<Res<FrameDrawing>>,
     race: Option<Res<crate::Race>>,
     menus: Option<Res<crate::menus::AppMenus>>,
     that_darken: Option<Res<MaterialsThatDarken>>,
-    cells: Query<
-        (Entity, &TrackCell, &Mesh3d, Has<lm24_render_bevy::CellColor>),
-        (With<Darken>, Without<EdgePanel>),
-    >,
-    track_light: Option<Res<crate::track_light::TrackLight>>,
+    cells: Query<(Entity, &TrackCell, &CellColor), (With<Darken>, Without<EdgePanel>)>,
+    table: Option<ResMut<TrackColors>>,
     mut panels: Query<(Entity, &Transform, &mut Mesh3d), (With<Darken>, With<EdgePanel>)>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
+    track_materials: Option<ResMut<Assets<TrackMaterial>>>,
     mut g: Local<Kept>,
 ) {
+    let _stopwatch = crate::fps_counter::stopwatch(crate::fps_counter::Part::Colouring);
     let (Some(d), Some(c), Some(q), Some(mut meshes), Some(mut materials)) =
         (drawing, race, that_darken, meshes, materials)
     else {
@@ -160,11 +165,25 @@ pub fn light_track(
     if g.in_materials != (night, ink) {
         g.in_materials = (night, ink);
         let k = night.map_or(1.0, |v| v as f32 / 256.0);
-        for h in &q.0 {
-            let c = material_color(k, ink.filter(|_| q.2.contains(h)));
+        let set = |m: &mut StandardMaterial, c: [f32; 3]| {
+            let a = m.base_color.alpha();
+            m.base_color = raw_color::rgba(c[0], c[1], c[2], a);
+        };
+        for h in &q.track {
             if let Some(mut m) = materials.get_mut(h) {
-                let a = m.base_color.alpha();
-                m.base_color = raw_color::rgba(c[0], c[1], c[2], a);
+                set(&mut m, material_color(k, None));
+            }
+        }
+        for h in &q.opaque_panels {
+            if let Some(mut m) = materials.get_mut(h) {
+                set(&mut m, material_color(k, ink));
+            }
+        }
+        if let Some(mut tm) = track_materials {
+            for h in &q.track_table {
+                if let Some(mut m) = tm.get_mut(h) {
+                    set(&mut m.base, material_color(k, None));
+                }
             }
         }
     }
@@ -201,8 +220,10 @@ pub fn light_track(
     }
     // The cells.
     let mut now = Vec::new();
-    for (e, cel, mesh, repaint_if) in &cells {
-        let Some(box_) = q.1.get(cel.0) else { continue };
+    let mut table = table;
+    for (e, cel, cc) in &cells {
+        let Some(t) = table.as_mut() else { break };
+        let Some(box_) = q.boxes.get(cel.0) else { continue };
         // Only the drawn cells; a lit one that left the view is handled when it comes back.
         if d.last.visible_cells.as_ref().is_some_and(|v| !v.contains(&cel.0)) {
             if g.lit_cells.contains(&e) {
@@ -219,28 +240,28 @@ pub fn light_track(
         if near.is_empty() && !wa {
             continue;
         }
-        let Some(mut m) = meshes.get_mut(&mesh.0) else { continue };
-        let origin = || match m.attribute(Mesh::ATTRIBUTE_COLOR) {
-            Some(bevy::mesh::VertexAttributeValues::Float32x4(v)) => v.clone(),
-            _ => vec![[1.0; 4]; m.count_vertices()],
+        let (start, n) = (cc.start as usize, cc.count as usize);
+        let TrackColors { ratio, positions, dirty, .. } = &mut **t;
+        let (Some(ratio), Some(positions)) = (ratio.get_mut(start..start + n), positions.get(start..start + n))
+        else {
+            continue;
         };
-        let painted = track_light.as_ref().and_then(|l| l.painted_with(cel.0));
-        let (colors, with) = g.cells.entry(e).or_insert_with(|| (origin(), painted));
-        if repaint_if && *with != painted {
-            (*colors, *with) = (origin(), painted);
+        let mut changed = false;
+        for (r, p) in ratio.iter_mut().zip(positions) {
+            let new = if near.is_empty() {
+                1.0
+            } else {
+                vertex_light(fd404, &near, *p) as f32 / fd404 as f32
+            };
+            if *r != new {
+                *r = new;
+                changed = true;
+            }
         }
-        let new: Vec<[f32; 4]> = match m.attribute(Mesh::ATTRIBUTE_POSITION) {
-            Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) if !near.is_empty() => ps
-                .iter()
-                .zip(colors.iter())
-                .map(|(p, k)| {
-                    let r = vertex_light(fd404, &near, in_u(*p)) as f32 / fd404 as f32;
-                    [k[0] * r, k[1] * r, k[2] * r, k[3]]
-                })
-                .collect(),
-            _ => colors.clone(),
-        };
-        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, new);
+        if changed {
+            *dirty = true;
+            HEADLIGHT_MESHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if !near.is_empty() {
             now.push(e);
         }

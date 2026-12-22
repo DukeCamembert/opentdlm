@@ -723,6 +723,7 @@ pub const VIDEO_ITEMS_DETAIL: &[Item] = &[
     detail_line(V_SYNC),
     detail_line(FRAME_LIMIT),
     detail_line(INTERPOLATION),
+    detail_line(MAX_DRAW_DISTANCE),
     item("Back", Action::ReturnToPrevious),
 ];
 
@@ -742,6 +743,7 @@ pub const ITEMS_VIDEO_DETAIL_WITH_INSTALL: &[Item] = &[
     detail_line(V_SYNC),
     detail_line(FRAME_LIMIT),
     detail_line(INTERPOLATION),
+    detail_line(MAX_DRAW_DISTANCE),
     item("Back", Action::ReturnToPrevious),
 ];
 
@@ -5251,8 +5253,9 @@ const ON: &[&str] = &["Off", "On"];
 
 /// The 9 options of screen 8 (Video Detail Options), in the order of constructor `FUN_1002fce0`.
 /// The text drawn is `"<name> <choice>"`. The ones that follow ([`DETAIL_IMPROVEMENTS`]: *HD Sky*,
-/// *V-Sync*, *Frame Limit*, *Interpolation*) are **improvements** and always come before *Back*.
-pub const VIDEO_DETAIL_LABEL: [DetailOption; 13] = [
+/// *V-Sync*, *Frame Limit*, *Interpolation*, *Max Draw Distance*) are **improvements** and always
+/// come before *Back*.
+pub const VIDEO_DETAIL_LABEL: [DetailOption; 14] = [
     DetailOption {
         name: "Bilinear",
         choices: ON,
@@ -5304,6 +5307,10 @@ pub const VIDEO_DETAIL_LABEL: [DetailOption; 13] = [
     },
     DetailOption {
         name: "Interpolation",
+        choices: ON,
+    },
+    DetailOption {
+        name: "Max Draw Distance",
         choices: ON,
     },
 ];
@@ -5384,8 +5391,14 @@ pub const FRAME_LIMIT: usize = 11;
 /// On by default (the original draws one frame per step).
 pub const INTERPOLATION: usize = 12;
 
+/// **Improvement:** the index of *Max Draw Distance* in [`VIDEO_DETAIL_LABEL`]. When on, the race
+/// draws the cells of the whole map and the cars at any distance, instead of the original's 17 cells
+/// (`0x6fd7b8 = 0x55`, divided by 5). On by default.
+pub const MAX_DRAW_DISTANCE: usize = 13;
+
 /// The lines of screen 8 that are improvements, in the order they appear (after the original's).
-pub const DETAIL_IMPROVEMENTS: [usize; 4] = [HD_SKY, V_SYNC, FRAME_LIMIT, INTERPOLATION];
+pub const DETAIL_IMPROVEMENTS: [usize; 5] =
+    [HD_SKY, V_SYNC, FRAME_LIMIT, INTERPOLATION, MAX_DRAW_DISTANCE];
 
 /// The detail options (screen 8). `values[i]` is the shared field that option `i` reads and writes:
 /// `+0x20e1c`, `+0x20e20`, `+0x20e24`, `+0x20e2c`…
@@ -5408,6 +5421,8 @@ pub struct VideoDetail {
     pub frame_limit: u8,
     /// *Interpolation* ([`INTERPOLATION`], improvement). On by default.
     pub interpolation: bool,
+    /// *Max Draw Distance* ([`MAX_DRAW_DISTANCE`], improvement). On by default.
+    pub max_draw_distance: bool,
 }
 
 impl Default for VideoDetail {
@@ -5423,6 +5438,7 @@ impl Default for VideoDetail {
             vsync: false,
             frame_limit: 0,
             interpolation: true,
+            max_draw_distance: true,
         }
     }
 }
@@ -5436,6 +5452,7 @@ impl VideoDetail {
             V_SYNC => self.vsync as u8,
             FRAME_LIMIT => self.frame_limit,
             INTERPOLATION => self.interpolation as u8,
+            MAX_DRAW_DISTANCE => self.max_draw_distance as u8,
             CAR_DETAIL if self.car_maximum => CAR_MAXIMUM,
             _ => self.values.get(i).copied().unwrap_or(0),
         }
@@ -5459,6 +5476,7 @@ impl VideoDetail {
             V_SYNC => self.vsync = new != 0,
             FRAME_LIMIT => self.frame_limit = new,
             INTERPOLATION => self.interpolation = new != 0,
+            MAX_DRAW_DISTANCE => self.max_draw_distance = new != 0,
             CAR_DETAIL => {
                 self.car_maximum = new == CAR_MAXIMUM;
                 self.values[i] = new.min(CAR_MAXIMUM - 1);
@@ -9490,7 +9508,7 @@ impl Menus {
                     right: Some(FOOTER_CHOOSE[i]),
                 };
             }
-            // *Back* with *install* (9 in the original; 12 with the improvements). Without
+            // *Back* with *install* (9 in the original; 14 with the improvements). Without
             // *install*, *Back* shows *Left/Right* (a defect of the original, which only tests 9).
             VIDEO_DETAIL
                 if self.options.install && line == ITEMS_VIDEO_DETAIL_WITH_INSTALL.len() - 1 =>
@@ -14848,12 +14866,13 @@ mod tests {
             m.go_to(VIDEO_DETAIL);
             let items = m.items();
             let base = if install { 9 } else { 8 };
-            assert_eq!(items.len(), base + 5, "the improvements and Back (install {install})");
+            assert_eq!(items.len(), base + 6, "the improvements and Back (install {install})");
             assert_eq!(m.detail_of_line(base), Some(HD_SKY));
             assert_eq!(m.detail_of_line(base + 1), Some(V_SYNC));
             assert_eq!(m.detail_of_line(base + 2), Some(FRAME_LIMIT));
             assert_eq!(m.detail_of_line(base + 3), Some(INTERPOLATION));
-            assert_eq!(m.detail_of_line(base + 4), None, "Back");
+            assert_eq!(m.detail_of_line(base + 4), Some(MAX_DRAW_DISTANCE));
+            assert_eq!(m.detail_of_line(base + 5), None, "Back");
             assert_eq!(m.options.detail.text(V_SYNC), "Off");
             assert_eq!(m.options.detail.fps_limit(), None, "no limit, like the original");
             m.mut_block().selected = base + 1;
@@ -14890,8 +14909,28 @@ mod tests {
     }
 
     #[test]
+    fn max_draw_distance_comes_after_interpolation_and_starts_on() {
+        for install in [false, true] {
+            let mut m = menus();
+            m.options.install = install;
+            m.go_to(VIDEO_DETAIL);
+            let line = if install { 13 } else { 12 };
+            assert_eq!(m.detail_of_line(line), Some(MAX_DRAW_DISTANCE));
+            assert_eq!(m.options.detail.text(MAX_DRAW_DISTANCE), "On", "on by default");
+            m.mut_block().selected = line;
+            assert_eq!(m.run_step(Input::Right), vec![], "stops at On");
+            assert_eq!(m.run_step(Input::Left), vec![Request::Sound(VALUE_SOUND)]);
+            assert!(!m.options.detail.max_draw_distance);
+            assert_eq!(m.run_step(Input::Left), vec![], "stops at Off");
+            m.run_step(Input::Right);
+            assert!(m.options.detail.max_draw_distance);
+        }
+    }
+
+    #[test]
     fn screen_8_has_9_options_and_changes_values() {
-        assert_eq!(VIDEO_DETAIL_LABEL.len(), 13);
+        assert_eq!(VIDEO_DETAIL_LABEL.len(), 14);
+        assert_eq!(VIDEO_DETAIL_LABEL[MAX_DRAW_DISTANCE].name, "Max Draw Distance");
         assert_eq!(VIDEO_DETAIL_LABEL[HD_SKY].name, "HD Sky");
         assert_eq!(VIDEO_DETAIL_LABEL[V_SYNC].name, "V-Sync");
         assert_eq!(VIDEO_DETAIL_LABEL[FRAME_LIMIT].name, "Frame Limit");
@@ -15030,7 +15069,7 @@ mod tests {
         m.go_to(VIDEO_DETAIL);
         assert!(!m.options.install, "`FUN_10019140` sets install to 0");
         let t = screen_texts(&m);
-        assert_eq!(t.len(), 13);
+        assert_eq!(t.len(), 14);
         assert_eq!(t[0], "Bilinear On");
         // Max (improvement) starts on.
         assert_eq!(t[5], "Car Detail Max");
@@ -15042,7 +15081,8 @@ mod tests {
         assert_eq!(t[10], "Frame Limit Off");
         // Then Interpolation (on by default).
         assert_eq!(t[11], "Interpolation On");
-        assert_eq!(t[12], "Back");
+        assert_eq!(t[12], "Max Draw Distance On");
+        assert_eq!(t[13], "Back");
         assert_eq!(m.description().texts[0], "Video Detail Options");
         assert_eq!((m.description().style, m.description().visible), (2, 5));
         // Left/right on *HD Sky* switch it on and stop.
@@ -15051,7 +15091,7 @@ mod tests {
         assert!(m.options.detail.hd_sky);
         assert_eq!(m.run_step(Input::Right), vec![], "stops at On");
         // Left/right on *Back* do nothing; Enter returns to the previous screen.
-        m.mut_block().selected = 12;
+        m.mut_block().selected = 13;
         assert_eq!(m.run_step(Input::Right), vec![]);
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, OPTIONS);
@@ -15068,21 +15108,22 @@ mod tests {
         m.go_to(OPTIONS);
         m.go_to(VIDEO_DETAIL);
         let t = screen_texts(&m);
-        assert_eq!(t.len(), 14);
+        assert_eq!(t.len(), 15);
         assert_eq!(t[8], "Force 2MB Textures On");
         assert_eq!(t[9], "HD Sky Off");
         assert_eq!(t[10], "V-Sync Off");
         assert_eq!(t[11], "Frame Limit Off");
         assert_eq!(t[12], "Interpolation On");
-        assert_eq!(t[13], "Back");
+        assert_eq!(t[13], "Max Draw Distance On");
+        assert_eq!(t[14], "Back");
         m.mut_block().selected = 8;
         assert_eq!(m.run_step(Input::Left), vec![Request::Sound(VALUE_SOUND)]);
         assert!(!m.options.detail.force_2mb, "with install, Off stays");
         assert_eq!(m.run_step(Input::Left), vec![], "stops at Off");
-        // Enter on 8 to 12 (lists) does not leave; on 13 it does.
+        // Enter on 8 to 13 (lists) does not leave; on 14 it does.
         m.run_step(Input::Confirm);
         assert_eq!(m.screen, VIDEO_DETAIL);
-        for _ in 9..13 {
+        for _ in 9..14 {
             m.run_step(Input::Low);
             m.run_step(Input::Confirm);
             assert_eq!(m.screen, VIDEO_DETAIL);
@@ -16934,9 +16975,9 @@ mod tests {
         let mut m = menus();
         m.go_to(OPTIONS);
         m.go_to(VIDEO_DETAIL);
-        for line in 0..13 {
+        for line in 0..14 {
             in_line(&mut m, line);
-            // Without install, Back (8 in the original, 12 with the improvements) gets L/R
+            // Without install, Back (8 in the original, 13 with the improvements) gets L/R
             // (`0x1002fc15`).
             assert_eq!(pair(&m), (SHIFT, LR), "line {line}");
         }
@@ -16944,11 +16985,11 @@ mod tests {
         m.go_to(VIDEO_DETAIL);
         in_line(&mut m, 8);
         assert_eq!(pair(&m), (SHIFT, LR), "the Force 2MB list");
-        for line in 9..13 {
+        for line in 9..14 {
             in_line(&mut m, line);
             assert_eq!(pair(&m), (SHIFT, LR), "the improvements (line {line})");
         }
-        in_line(&mut m, 13);
+        in_line(&mut m, 14);
         assert_eq!(pair(&m), (SHIFT, CHOOSE), "Back with an installation");
     }
 

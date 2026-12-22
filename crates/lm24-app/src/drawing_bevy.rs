@@ -494,10 +494,12 @@ pub fn apply_summary(
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut previous_count: Local<Option<(usize, usize, usize)>>,
 ) {
+    let _stopwatch = crate::fps_counter::stopwatch(crate::fps_counter::Part::Visibility);
     let Some(d) = drawing else {
         return;
     };
     let r = &d.last;
+    crate::fps_counter::cells_in_view(r.visible_cells.as_ref().map_or(0, |v| v.len()));
     // Instrument (the race without cars after qualifying): says when the number of cars with a
     // model in the scene, of car entities or of hidden cars changes.
     let now = (r.visible_cars.len(), cars.iter().count(), d.hidden_cars.len());

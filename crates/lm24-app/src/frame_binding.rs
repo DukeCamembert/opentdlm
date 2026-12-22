@@ -234,7 +234,12 @@ impl<'a> AppEffects<'a> {
             };
             (480.0, focal.unwrap_or(512.0), self.ratio)
         };
-        crate::object_visibility::DrawingScreen::from_viewport([0.0, 0.0, h * ratio, h], focal)
+        let mut screen =
+            crate::object_visibility::DrawingScreen::from_viewport([0.0, 0.0, h * ratio, h], focal);
+        // The `0x6c9f80` follows the grid range (the default gives `FAR`; *Max Draw Distance*, the
+        // whole map).
+        screen.far = crate::object_visibility::far_for_lod(self.drawing.link.data_track.grid.lod);
+        screen
     }
 
     /// The output of `DemoCamera` when it owns the view.

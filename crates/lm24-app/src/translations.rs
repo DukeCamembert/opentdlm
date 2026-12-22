@@ -190,7 +190,7 @@ impl Translations {
 
 /// The texts of the options added by the rewrite (improvements; the original does not have them),
 /// in the game's 6 languages.
-pub const IMPROVEMENT_TEXTS: [[&str; 6]; 21] = [
+pub const IMPROVEMENT_TEXTS: [[&str; 6]; 22] = [
     // The line of screen 3 with a wheel connected, on the model of *Define Controller*.
     [
         "Define Wheel",
@@ -293,6 +293,16 @@ pub const IMPROVEMENT_TEXTS: [[&str; 6]; 21] = [
         "Interpolación",
         "Interpolazione",
         "Interpolação",
+    ],
+    // The *Max Draw Distance* line of screen 8. "Maxi"/"Maximal" follows Car Detail Max; On/Off
+    // comes from the original tables.
+    [
+        "Max Draw Distance",
+        "Distance d'Affichage Maxi",
+        "Maximale Sichtweite",
+        "Distancia Visual Máxima",
+        "Distanza Visiva Massima",
+        "Distância Visual Máxima",
     ],
     // The 4th value of Car Detail on screen 8. The original has the whole line in one string per
     // value; this follows the shape of each language's "Car Detail High".
@@ -622,6 +632,12 @@ mod tests {
             assert_ne!(t.translate("Interpolation", i), "Interpolation", "language {i}");
         }
         assert_eq!(t.translate("Interpolation", 5), "Interpolação");
+        for i in 1..6u8 {
+            let l = t.translate_composite("Max Draw Distance - On", i);
+            println!("{i}: {l}");
+            assert!(!l.contains("Draw Distance"), "{l}");
+        }
+        assert_eq!(t.translate("Max Draw Distance", 5), "Distância Visual Máxima");
         assert_eq!(t.translate_composite("Channels - 16", 5), "Canais - 16");
         for i in 1..6u8 {
             assert_ne!(t.translate_composite("Define Wheel", i), "Define Wheel", "language {i}");

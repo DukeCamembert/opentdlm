@@ -14,7 +14,10 @@
 //!
 //! **Slow frames:** each frame above [`SLOW_FRAME_LIMIT`] writes a `fps: slow frame` line with the
 //! time of the race (the frame system, all the steps of that frame), of the HUD (the race HUD
-//! system) and the rest (Bevy's drawing, the sound, the wait for the graphics card). At most
+//! system) and the rest (Bevy's drawing, the sound, the wait for the graphics card). It also gives
+//! the time of the track colouring (`repaint_track` and `light_track`), of the visibility
+//! (`apply_summary`) and how many grid cells were in view (for *Max Draw Distance*). These systems
+//! run on several threads: the parts can add up to more than the time that passed. At most
 //! [`SLOW_PER_LOG`] lines per log interval; the 5 s `fps:` line says how many there were.
 //!
 //! The text has a 2D camera of its own (ordered above the loading screen's), which only exists
@@ -112,10 +115,21 @@ pub enum Part {
     Race = 0,
     /// The race HUD system.
     Hud = 1,
+    /// The track colouring: `track_light::repaint_track` and `headlight_light::light_track`.
+    Colouring = 2,
+    /// `drawing_bevy::apply_summary` (the visibility of the cells, panels and cars).
+    Visibility = 3,
 }
 
 /// The time of each [`Part`] in the current frame (µs). The systems run on several threads.
-static TIMES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static TIMES: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+/// The grid cells in view in the last applied summary.
+static CELLS_IN_VIEW: AtomicU64 = AtomicU64::new(0);
+
+/// Stores how many grid cells are in view (for the slow frame line).
+pub fn cells_in_view(n: usize) {
+    CELLS_IN_VIEW.store(n as u64, Ordering::Relaxed);
+}
 
 /// Adds the time it lived to the time of its [`Part`].
 pub struct Stopwatch(Part, Instant);
@@ -131,11 +145,14 @@ pub fn stopwatch(p: Part) -> Stopwatch {
     Stopwatch(p, Instant::now())
 }
 
-/// The line of a slow frame. `frame_ms` is the whole time; the parts are in ms.
-pub fn slow_frame_line(frame_ms: f32, steps: u64, race_ms: f32, hud_ms: f32) -> String {
+/// The line of a slow frame. `frame_ms` is the whole time; the parts (in the order of [`Part`]) are
+/// in ms. The rest is what the race and the HUD do not explain; the colouring and the visibility are
+/// inside it. `meshes` are the track meshes repainted in the frame.
+pub fn slow_frame_line(frame_ms: f32, steps: u64, parts: [f32; 4], cells: u64, meshes: u64) -> String {
+    let [race_ms, hud_ms, colouring_ms, vis_ms] = parts;
     let rest = (frame_ms - race_ms - hud_ms).max(0.0);
     format!(
-        "fps: slow frame {frame_ms:.1} ms | steps {steps} | race {race_ms:.1} ms | hud {hud_ms:.1} ms | rest {rest:.1} ms"
+        "fps: slow frame {frame_ms:.1} ms | steps {steps} | race {race_ms:.1} ms | hud {hud_ms:.1} ms | rest {rest:.1} ms (colouring {colouring_ms:.1}, visibility {vis_ms:.1}) | cells {cells} | repainted meshes {meshes}"
     )
 }
 
@@ -153,6 +170,8 @@ pub struct FpsCounter {
     steps_before: Option<u64>,
     /// The slow frames since the last log line.
     slow: u32,
+    /// The total of repainted track meshes at the start of the previous frame.
+    repainted_before: u64,
 }
 
 /// Adds the counter to the game's `App`.
@@ -169,20 +188,22 @@ pub fn register(app: &mut App) {
 /// At the start of each frame: `Time` already measures the previous frame, and the parts are its.
 fn slow_frames(time: Res<Time>, race: Option<Res<crate::Race>>, mut c: ResMut<FpsCounter>) {
     let dt = time.delta_secs();
-    let race_us = TIMES[Part::Race as usize].swap(0, Ordering::Relaxed);
-    let hud_us = TIMES[Part::Hud as usize].swap(0, Ordering::Relaxed);
+    let parts = TIMES.each_ref().map(|t| t.swap(0, Ordering::Relaxed) as f32 / 1000.0);
     let total = race.as_deref().map(|r| r.0.clock.total_steps());
     let steps = match (c.steps_before, total) {
         (Some(a), Some(b)) if b >= a => b - a,
         _ => 0,
     };
     c.steps_before = total;
+    let repainted = crate::track_light::REPAINTED_MESHES.load(Ordering::Relaxed);
+    let meshes = repainted.saturating_sub(c.repainted_before);
+    c.repainted_before = repainted;
     if dt > SLOW_FRAME_LIMIT {
         c.slow += 1;
         if c.slow <= SLOW_PER_LOG {
             println!(
                 "{}",
-                slow_frame_line(dt * 1000.0, steps, race_us as f32 / 1000.0, hud_us as f32 / 1000.0)
+                slow_frame_line(dt * 1000.0, steps, parts, CELLS_IN_VIEW.load(Ordering::Relaxed), meshes)
             );
         }
     }
@@ -316,10 +337,10 @@ mod tests {
     #[test]
     fn the_slow_frame_line_has_the_parts_and_the_rest() {
         assert_eq!(
-            slow_frame_line(56.4, 2, 6.0, 0.4),
-            "fps: slow frame 56.4 ms | steps 2 | race 6.0 ms | hud 0.4 ms | rest 50.0 ms"
+            slow_frame_line(56.4, 2, [6.0, 0.4, 30.0, 1.5], 812, 640),
+            "fps: slow frame 56.4 ms | steps 2 | race 6.0 ms | hud 0.4 ms | rest 50.0 ms (colouring 30.0, visibility 1.5) | cells 812 | repainted meshes 640"
         );
-        assert!(slow_frame_line(10.0, 0, 8.0, 3.0).ends_with("rest 0.0 ms"));
+        assert!(slow_frame_line(10.0, 0, [8.0, 3.0, 0.0, 0.0], 0, 0).contains("rest 0.0 ms"));
     }
 
     /// The stopwatch adds the time it lived to its part.

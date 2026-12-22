@@ -219,6 +219,7 @@ fn n24_hours_choice() -> Option<Choice> {
         race_options: crate::simulation::RaceOptions::default(),
         sky_index: Some(0),
         hd_sky: false,
+        max_draw_distance: std::env::var("LM24_MEASURE_RANGE").ok().as_deref() == Some("1"),
         car_detail: 2,
         grid: Some(grid),
     })
@@ -282,7 +283,9 @@ fn n24_hours_app(time: TimeUpdateStrategy) -> Option<App> {
     app.add_systems(PreUpdate, cameras_to_image)
         .add_systems(Last, (cameras_to_image, count_changes))
         .init_resource::<Changes>();
-    let img = Image::new_target_texture(2560, 1080, TextureFormat::Rgba8UnormSrgb, None);
+    let mut img = Image::new_target_texture(2560, 1080, TextureFormat::Rgba8UnormSrgb, None);
+    // So that [`read_the_image`] can read it back from the card.
+    img.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
     let h = app.world_mut().resource_mut::<Assets<Image>>().add(img);
     app.insert_resource(Target(h));
     app.finish();
@@ -363,12 +366,19 @@ fn measure_24_hours_frame() {
         let mut with_step: Vec<f64> = Vec::new();
         let mut without_step: Vec<f64> = Vec::new();
         let mut skipped = 0u32;
-        let mut t: Vec<f64> = (0..n)
-            .map(|_| {
+        // The frames in which the track was repainted (how many meshes).
+        let mut repainted: Vec<(usize, usize)> = Vec::new();
+        let mut t: Vec<f64> = (0..n as usize)
+            .map(|i| {
                 let before = steps(app);
+                let changed = crate::track_light::REPAINTED_MESHES.load(std::sync::atomic::Ordering::Relaxed);
                 let t = Instant::now();
                 app.update();
                 let ms = t.elapsed().as_secs_f64() * 1e3;
+                let k = (crate::track_light::REPAINTED_MESHES.load(std::sync::atomic::Ordering::Relaxed) - changed) as usize;
+                if k > 0 {
+                    repainted.push((i, k));
+                }
                 if steps(app) > before { &mut with_step } else { &mut without_step }.push(ms);
                 skipped += u32::from(!app.world().resource::<crate::drawing_bevy::NewImage>().0);
                 ms
@@ -382,12 +392,34 @@ fn measure_24_hours_frame() {
             mean_of(&without_step),
             without_step.len()
         );
+        // The frame, the one before and the one after (the upload to the card can fall in either).
+        let around: Vec<String> = repainted
+            .iter()
+            .map(|&(i, k)| {
+                let at = |j: usize| t.get(j).map_or(String::from("-"), |v| format!("{v:.1}"));
+                format!("{k} meshes: {} [{}] {}", at(i.wrapping_sub(1)), at(i), at(i + 1))
+            })
+            .collect();
+        println!("MEASURE {name}: frames with repainted track meshes (ms before [in it] after): {around:?}");
         t.sort_by(f64::total_cmp);
         let mean_value = t.iter().sum::<f64>() / f64::from(n);
+        let cells = app
+            .world()
+            .get_resource::<crate::drawing_bevy::FrameDrawing>()
+            .and_then(|d| d.last.visible_cells.as_ref().map(|v| v.len()))
+            .unwrap_or(0);
+        let camera: Vec<Vec3> = app
+            .world_mut()
+            .query_filtered::<&GlobalTransform, With<Camera3d>>()
+            .iter(app.world())
+            .map(|t| t.translation())
+            .collect();
+        println!("MEASURE {name}: camera at {camera:?}");
         println!(
-            "MEASURE {name}: mean {mean_value:.2} ms, median {:.2}, worst 5 % {:.2}",
+            "MEASURE {name}: mean {mean_value:.2} ms, median {:.2}, worst 5 % {:.2}, worst {:.2}, cells in view {cells}",
             t[t.len() / 2],
-            t[t.len() * 95 / 100]
+            t[t.len() * 95 / 100],
+            t[t.len() - 1]
         );
         let mut v: Vec<_> = times().lock().unwrap().drain().collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.1 .0));
@@ -433,6 +465,14 @@ fn measure_24_hours_frame() {
         app.update();
     }
     measure(&mut app, "20 s later", 300);
+    // `LM24_MEASURE_LATER=<frames>`: lets the race run longer (at 60 frames per second) and measures
+    // again, to reach another place on the track (the player car drives itself).
+    if let Some(k) = std::env::var("LM24_MEASURE_LATER").ok().and_then(|v| v.parse::<u32>().ok()) {
+        for _ in 0..k {
+            app.update();
+        }
+        measure(&mut app, "later", 300);
+    }
     objects_by_kind(app.world_mut());
 }
 
@@ -493,4 +533,234 @@ fn see_the_interpolation_in_the_24_hours() {
     );
     assert!(i.on, "the screen 8 line switches it on");
     assert!(car_moved > with_step, "the car must also move in the frames without a step");
+}
+
+/// **The track at night with the headlights**, without a window: in each frame, the mean colour of
+/// each track mesh (`CellColor`, read from the colour table). A flickering mesh goes up and down (or
+/// down and up) several times in a row. Says how many flicker, from which cells, whether they were in
+/// view, whether there were headlights nearby, and an example of the sequence.
+///
+/// `LM24_MEASURE_TIME=79200 LM24_MEASURE_RANGE=1 cargo test --release -p lm24-app see_the_track_at_night -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn see_the_track_at_night() {
+    let this_step = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0));
+    let Some(mut app) = n24_hours_app(this_step) else { return };
+    for _ in 0..400 {
+        app.update();
+    }
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+    let wait = std::env::var("LM24_MEASURE_LATER").ok().and_then(|v| v.parse().ok()).unwrap_or(900u32);
+    for _ in 0..wait {
+        app.update();
+    }
+    let colors = |app: &mut App| -> HashMap<Entity, (usize, f32)> {
+        let mut q = app.world_mut().query::<(Entity, &lm24_render_bevy::CellColor)>();
+        let w = app.world();
+        let Some(table) = w.get_resource::<lm24_render_bevy::track_colors::TrackColors>() else {
+            return HashMap::new();
+        };
+        q.iter(w)
+            .map(|(e, cc)| {
+                let places = cc.start as usize..(cc.start + cc.count) as usize;
+                let s: f32 = places.map(|i| table.color(i)).map(|c| c[0] + c[1] + c[2]).sum();
+                (e, (cc.cell, s / cc.count.max(1) as f32))
+            })
+            .collect()
+    };
+    let n = 120;
+    let mut seq: HashMap<Entity, (usize, Vec<f32>)> = HashMap::new();
+    let mut repainted = Vec::new();
+    // Per frame: the meshes the headlights rewrote, the time, and what the card drew in the opaque and
+    // transparent passes (vertices and primitives; the card's numbers can arrive late).
+    let mut per_frame: Vec<String> = Vec::new();
+    let read = |app: &App, p: &str| {
+        app.world()
+            .resource::<bevy::diagnostic::DiagnosticsStore>()
+            .get(&bevy::diagnostic::DiagnosticPath::new(p.to_string()))
+            .and_then(|d| d.value())
+            .unwrap_or(-1.0)
+    };
+    for _ in 0..n {
+        let r0 = crate::track_light::REPAINTED_MESHES.load(std::sync::atomic::Ordering::Relaxed);
+        let f0 = crate::headlight_light::HEADLIGHT_MESHES.load(std::sync::atomic::Ordering::Relaxed);
+        let e0 = lm24_render_bevy::track_colors::TABLE_UPLOADS.load(std::sync::atomic::Ordering::Relaxed);
+        let m0 = app.world().resource::<Changes>().materials;
+        let t = Instant::now();
+        app.update();
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        let mat = app.world().resource::<Changes>().materials - m0;
+        let f = crate::headlight_light::HEADLIGHT_MESHES.load(std::sync::atomic::Ordering::Relaxed) - f0;
+        let uploads = lm24_render_bevy::track_colors::TABLE_UPLOADS.load(std::sync::atomic::Ordering::Relaxed) - e0;
+        per_frame.push(format!(
+            "{ms:.1} ms headlights {f} table {uploads} materials {mat} | opaque vert {:.0} prim {:.0} | transp vert {:.0}",
+            read(&app, "render/main_opaque_pass_3d/vertex_shader_invocations"),
+            read(&app, "render/main_opaque_pass_3d/clipper_primitives_out"),
+            read(&app, "render/main_transparent_pass_3d/vertex_shader_invocations"),
+        ));
+        repainted.push(crate::track_light::REPAINTED_MESHES.load(std::sync::atomic::Ordering::Relaxed) - r0);
+        for (e, (c, s)) in colors(&mut app) {
+            seq.entry(e).or_insert((c, Vec::new())).1.push(s);
+        }
+    }
+    let d = app.world().resource::<crate::drawing_bevy::FrameDrawing>();
+    let visible = d.last.visible_cells.clone().unwrap_or_default();
+    let headlights = d.headlights.iter().filter(|f| f.on).count();
+    println!(
+        "NIGHT: dark {} | headlights on {headlights} of {} | cells in view {} | track meshes {}",
+        d.frame_link.clock.dark,
+        d.headlights.len(),
+        visible.len(),
+        seq.len()
+    );
+    println!("NIGHT: repainted meshes per frame: {repainted:?}");
+    for (i, l) in per_frame.iter().enumerate() {
+        println!("NIGHT frame {i:3}: {l} | repainted {}", repainted[i]);
+    }
+    // Turns: the colour changes direction (up → down or down → up) with jumps above 0.01.
+    let turns = |v: &[f32]| {
+        let jumps: Vec<f32> = v.windows(2).map(|w| w[1] - w[0]).filter(|x| x.abs() > 0.01).collect();
+        jumps.windows(2).filter(|w| w[0].signum() != w[1].signum()).count()
+    };
+    let mut flicker: Vec<(Entity, usize, usize)> =
+        seq.iter().map(|(e, (c, v))| (*e, *c, turns(v))).filter(|x| x.2 >= 4).collect();
+    flicker.sort_by_key(|x| std::cmp::Reverse(x.2));
+    let in_view = flicker.iter().filter(|x| visible.contains(&x.1)).count();
+    println!("NIGHT: {} meshes flicker (>= 4 turns in {n} frames), {in_view} of them in view", flicker.len());
+    let change = seq.values().filter(|(_, v)| v.windows(2).any(|w| (w[1] - w[0]).abs() > 0.01)).count();
+    println!("NIGHT: {change} meshes change colour at least once");
+    for (e, c, k) in flicker.iter().take(4) {
+        let v: Vec<String> = seq[e].1.iter().take(40).map(|x| format!("{x:.3}")).collect();
+        println!("NIGHT: cell {c}, {k} turns: {}", v.join(" "));
+    }
+}
+
+/// The image the camera drew, read back from the card.
+fn read_the_image(app: &mut App) -> Option<Vec<u8>> {
+    use bevy::render::gpu_readback::{Readback, ReadbackComplete};
+    let output = std::sync::Arc::new(Mutex::new(None::<Vec<u8>>));
+    let o = output.clone();
+    let target = app.world().resource::<Target>().0.clone();
+    let reader = app
+        .world_mut()
+        .spawn(Readback::texture(target))
+        .observe(move |e: On<ReadbackComplete>| {
+            o.lock().unwrap().get_or_insert_with(|| e.data.clone());
+        })
+        .id();
+    for _ in 0..30 {
+        app.update();
+        if output.lock().unwrap().is_some() {
+            break;
+        }
+    }
+    app.world_mut().despawn(reader);
+    let image = output.lock().unwrap().take();
+    image
+}
+
+/// Moves the track from the colour table back to the old path, changing nothing else: each mesh gets
+/// the colours the table draws and goes back to the `StandardMaterial` (the same one that was inside
+/// the table material).
+fn move_track_back_to_meshes(w: &mut World) {
+    use lm24_render_bevy::track_colors::{TrackColors, TrackMaterial};
+    let colors = w.resource::<TrackColors>().drawn();
+    let mut q = w.query::<(Entity, &lm24_render_bevy::CellColor, &Mesh3d, &MeshMaterial3d<TrackMaterial>)>();
+    let items: Vec<_> = q
+        .iter(w)
+        .map(|(e, cc, m, mat)| (e, cc.start as usize..(cc.start + cc.count) as usize, m.0.clone(), mat.0.clone()))
+        .collect();
+    let mut new: HashMap<AssetId<TrackMaterial>, Handle<StandardMaterial>> = HashMap::new();
+    for (e, places, mesh, mat) in items {
+        if let Some(mut m) = w.resource_mut::<Assets<Mesh>>().get_mut(&mesh) {
+            m.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors[places].to_vec());
+        }
+        let h = match new.get(&mat.id()) {
+            Some(h) => h.clone(),
+            None => {
+                let base = w.resource::<Assets<TrackMaterial>>().get(&mat).map(|m| m.base.clone()).unwrap_or_default();
+                let h = w.resource_mut::<Assets<StandardMaterial>>().add(base);
+                new.insert(mat.id(), h.clone());
+                h
+            }
+        };
+        w.entity_mut(e).remove::<MeshMaterial3d<TrackMaterial>>().insert(MeshMaterial3d(h));
+    }
+    w.resource_mut::<TrackColors>().in_mesh = true;
+    println!("TABLE: {} materials and the meshes back on the old path", new.len());
+}
+
+/// **The colour table draws the same as the colour in the mesh**: in the same 24 Hours race, with the
+/// time frozen, the image drawn with the table and then with the same colours in the meshes, pixel by
+/// pixel. With `LM24_MEASURE_TIME=79200` it is night, with the headlights.
+///
+/// `LM24_MEASURE_TIME=79200 LM24_MEASURE_RANGE=1 cargo test --release -p lm24-app the_table_draws -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn the_table_draws_the_same_as_the_mesh() {
+    let frames = std::env::var("LM24_MEASURE_LATER").ok().and_then(|v| v.parse().ok()).unwrap_or(600u32);
+    let this_step = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0));
+    let Some(mut app) = n24_hours_app(this_step) else {
+        println!("[skip] no installation");
+        return;
+    };
+    for _ in 0..400 {
+        app.update();
+    }
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
+    for _ in 0..frames {
+        app.update();
+    }
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    for _ in 0..4 {
+        app.update();
+    }
+    let with_table = app
+        .world()
+        .get_resource::<lm24_render_bevy::track_colors::TrackColors>()
+        .is_some_and(|c| !c.in_mesh);
+    assert!(with_table, "the track is not in the table");
+    let Some(table) = read_the_image(&mut app) else {
+        println!("[skip] no readback from the card");
+        return;
+    };
+    let Some(other) = read_the_image(&mut app) else { return };
+    assert!(table == other, "with the time frozen the image still changes");
+    move_track_back_to_meshes(app.world_mut());
+    for _ in 0..4 {
+        app.update();
+    }
+    let Some(mesh) = read_the_image(&mut app) else { return };
+    assert_eq!(mesh.len(), table.len());
+    // `LM24_MEASURE_SAVE=<folder>`: saves both images raw (RGBA, 2560×1080).
+    if let Ok(folder) = std::env::var("LM24_MEASURE_SAVE") {
+        let _ = std::fs::write(std::path::Path::new(&folder).join("image_a.rgba"), &mesh);
+        let _ = std::fs::write(std::path::Path::new(&folder).join("image_b.rgba"), &table);
+    }
+    let px = |v: &[u8], i: usize| [v[4 * i], v[4 * i + 1], v[4 * i + 2]];
+    let n = mesh.len() / 4;
+    let different: Vec<usize> = (0..n).filter(|&i| px(&mesh, i) != px(&table, i)).collect();
+    let largest = different
+        .iter()
+        .map(|&i| (0..3).map(|k| px(&mesh, i)[k].abs_diff(px(&table, i)[k])).max().unwrap_or(0))
+        .max()
+        .unwrap_or(0);
+    let sum = |v: &[u8]| v.chunks(4).map(|c| u64::from(c[0]) + u64::from(c[1]) + u64::from(c[2])).sum::<u64>();
+    let headlit = app
+        .world()
+        .resource::<lm24_render_bevy::track_colors::TrackColors>()
+        .ratio
+        .iter()
+        .filter(|&&r| r != 1.0)
+        .count();
+    println!(
+        "TABLE: {} of {n} pixels differ, largest difference {largest}; total brightness mesh {} table {}; {headlit} vertices with headlight light",
+        different.len(),
+        sum(&mesh),
+        sum(&table)
+    );
+    for &i in different.iter().take(8) {
+        println!("TABLE: pixel ({}, {}): mesh {:?} table {:?}", i % 2560, i / 2560, px(&mesh, i), px(&table, i));
+    }
+    assert!(different.is_empty(), "the table does not draw the same as the mesh");
 }

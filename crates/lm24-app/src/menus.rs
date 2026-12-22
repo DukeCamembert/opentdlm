@@ -118,6 +118,9 @@ pub struct Choice {
     pub sky_index: Option<u32>,
     /// *HD Sky* of screen 8 (**improvement**, `VideoDetail::hd_sky`): the sky of `sky4.dat`.
     pub hd_sky: bool,
+    /// *Max Draw Distance* of screen 8 (**improvement**, `VideoDetail::max_draw_distance`): the cells
+    /// of the whole map and the cars at any distance ([`crate::race_drawing::whole_map_lod`]).
+    pub max_draw_distance: bool,
     /// *Car Detail* of screen 8 (`DAT_006eade8`): `0` Low, `1` Medium, `2` High (the car LOD
     /// thresholds, `lm24_engine::car::thresholds_for_detail`), `3` = Max (**improvement**,
     /// `frontend::CAR_MAXIMUM`): cars always at LOD 0.
@@ -212,6 +215,7 @@ pub fn shortcut_choice() -> Choice {
         race_options: crate::simulation::RaceOptions::default(),
         sky_index: None,
         hd_sky: false,
+        max_draw_distance: false,
         car_detail: 2,
         grid: None,
     }
@@ -4019,6 +4023,7 @@ pub fn frontend_step(
                     race_options: frontend_race_options(&frontend.0.menus.game),
                     sky_index: frontend_sky_index(&frontend.0.menus.game),
                     hd_sky: frontend.0.menus.options.detail.hd_sky,
+                    max_draw_distance: frontend.0.menus.options.detail.max_draw_distance,
                     car_detail: frontend.0.menus.options.detail.value(lm24_engine::frontend::CAR_DETAIL),
                     grid: Some(crate::race::FrontendGrid::from_game(
                         &frontend.0.menus.game,
@@ -5939,6 +5944,7 @@ pub fn run_headless(seconds: f32) -> i32 {
         race_options: frontend_race_options(&app.menus.game),
         sky_index: frontend_sky_index(&app.menus.game),
         hd_sky: app.menus.options.detail.hd_sky,
+        max_draw_distance: app.menus.options.detail.max_draw_distance,
         car_detail: app.menus.options.detail.value(lm24_engine::frontend::CAR_DETAIL),
         grid: Some(crate::race::FrontendGrid::from_game(&app.menus.game)),
     };
@@ -6711,6 +6717,7 @@ mod tests {
             race_options: crate::simulation::RaceOptions::default(),
             sky_index: None,
             hd_sky: false,
+            max_draw_distance: false,
             car_detail: 2,
             grid: None,
         };
@@ -6773,6 +6780,7 @@ mod tests {
                 race_options: crate::simulation::RaceOptions::default(),
                 sky_index: None,
                 hd_sky: false,
+                max_draw_distance: false,
                 car_detail: 2,
                 grid: None,
             })

@@ -230,7 +230,7 @@ pub fn improvement_path(profile: &Path) -> PathBuf {
 /// `auto` or a drive letter, `pause_music` = `yes`/`no`, `display` =
 /// `windowed`/`borderless`/`fullscreen`, `hd_sky` = `yes`/`no`, `car_detail_max` = `yes`/`no`,
 /// `vsync` = `yes`/`no`, `fps_limit` = `0` for no limit or one of `frontend::FPS_LIMITS`,
-/// `interpolation` = `yes`/`no`), then the saved control maps.
+/// `interpolation` = `yes`/`no`, `max_draw_distance` = `yes`/`no`), then the saved control maps.
 pub fn improvement_text(menus: &Menus) -> String {
     let music = match menus.options.sound.music_origin {
         frontend::MusicOrigin::AudioCd => "cd",
@@ -250,8 +250,9 @@ pub fn improvement_text(menus: &Menus) -> String {
     let vsync = if menus.options.detail.vsync { "yes" } else { "no" };
     let limit = menus.options.detail.fps_limit().unwrap_or(0);
     let interpolation = if menus.options.detail.interpolation { "yes" } else { "no" };
+    let max_draw_distance = if menus.options.detail.max_draw_distance { "yes" } else { "no" };
     format!(
-        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\ncar_detail_max={car_detail_max}\r\nvsync={vsync}\r\nfps_limit={limit}\r\ninterpolation={interpolation}\r\n{maps}"
+        "music={music}\r\ncd_drive={reader}\r\npause_music={pause}\r\ndisplay={display}\r\nhd_sky={hd_sky}\r\ncar_detail_max={car_detail_max}\r\nvsync={vsync}\r\nfps_limit={limit}\r\ninterpolation={interpolation}\r\nmax_draw_distance={max_draw_distance}\r\n{maps}"
     )
 }
 
@@ -316,6 +317,8 @@ pub fn apply_improvements(menus: &mut Menus, text: &str) {
             Some(("vsync", "no")) => menus.options.detail.vsync = false,
             Some(("interpolation", "yes")) => menus.options.detail.interpolation = true,
             Some(("interpolation", "no")) => menus.options.detail.interpolation = false,
+            Some(("max_draw_distance", "yes")) => menus.options.detail.max_draw_distance = true,
+            Some(("max_draw_distance", "no")) => menus.options.detail.max_draw_distance = false,
             Some(("fps_limit", v)) => {
                 let wanted = v.parse::<u32>().ok().filter(|n| *n > 0);
                 if let Some(i) = frontend::FPS_LIMITS.iter().position(|l| *l == wanted) {
@@ -589,6 +592,20 @@ mod tests {
         assert!(!m.options.detail.interpolation, "an unknown value leaves it as it is");
         apply_improvements(&mut m, "interpolation=yes\r\n");
         assert!(m.options.detail.interpolation);
+    }
+
+    #[test]
+    fn max_draw_distance_is_read_from_improvements_ini() {
+        let mut m = Menus::new();
+        assert!(m.options.detail.max_draw_distance, "on by default");
+        assert!(improvement_text(&m).contains("interpolation=yes\r\nmax_draw_distance=yes\r\n"));
+        apply_improvements(&mut m, "max_draw_distance=no\r\n");
+        assert!(!m.options.detail.max_draw_distance);
+        assert!(improvement_text(&m).contains("max_draw_distance=no\r\n"));
+        apply_improvements(&mut m, "max_draw_distance=maybe\r\n");
+        assert!(!m.options.detail.max_draw_distance, "an unknown value leaves it as it is");
+        apply_improvements(&mut m, "max_draw_distance=yes\r\n");
+        assert!(m.options.detail.max_draw_distance);
     }
 
     #[test]

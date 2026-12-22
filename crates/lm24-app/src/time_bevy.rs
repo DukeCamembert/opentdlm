@@ -29,10 +29,12 @@ pub fn streak_colors(light: u8) -> [u8; 2] {
     [0x1e, 0x96].map(|c: i32| (c * i32::from(light) / 255).max(0x20) as u8)
 }
 
-/// The distance (u) at which the fog covers everything: `1.5 · 17 · 0x2000 · dist`, with the `0.01`
-/// minimum of `SetFogMode`.
-pub fn fog_end(dist: f32) -> f32 {
-    1.5 * lm24_engine::render::SKY_HW as f32 * dist.max(0.01)
+/// The distance (u) at which the fog covers everything: `1.5 · 0x6c9f80 · dist`, with the `0.01`
+/// minimum of `SetFogMode`. `far` is the `0x6c9f80` ([`crate::object_visibility::far_for_lod`]):
+/// [`FAR`](crate::object_visibility::FAR) (17 cells) in the normal game, and the whole-map range with
+/// the *Max Draw Distance* improvement, as in the original when the range changes.
+pub fn fog_end(dist: f32, far: f32) -> f32 {
+    1.5 * far * dist.max(0.01)
 }
 
 /// Sets, changes or removes the fog of the camera.
@@ -42,9 +44,12 @@ pub fn apply_fog(
     cameras: Query<(Entity, Option<&DistanceFog>), lm24_render_bevy::MainCamera>,
     mut logged: Local<bool>,
 ) {
-    let target = drawing.as_deref().and_then(FrameDrawing::frame_fog).map(|(c, d)| {
-        let [r, g, b] = c.map(|v| f32::from(v) / 255.0);
-        (lm24_render_bevy::raw_color::rgb(r, g, b), fog_end(d) / 4096.0)
+    let target = drawing.as_deref().and_then(|dr| {
+        let far = crate::object_visibility::far_for_lod(dr.link.data_track.grid.lod);
+        dr.frame_fog().map(|(c, d)| {
+            let [r, g, b] = c.map(|v| f32::from(v) / 255.0);
+            (lm24_render_bevy::raw_color::rgb(r, g, b), fog_end(d, far) / 4096.0)
+        })
     });
     if target.is_some() != *logged {
         *logged = target.is_some();
@@ -376,9 +381,13 @@ mod tests {
 
     #[test]
     fn fog_end_and_from_dll() {
-        assert!((fog_end(0.15) - 31_334.4).abs() < 1.0);
-        assert!((fog_end(0.5) - 104_448.0).abs() < 1.0);
-        assert_eq!(fog_end(0.0), fog_end(0.01));
+        use crate::object_visibility::FAR;
+        assert!((fog_end(0.15, FAR) - 31_334.4).abs() < 1.0);
+        assert!((fog_end(0.5, FAR) - 104_448.0).abs() < 1.0);
+        assert_eq!(fog_end(0.0, FAR), fog_end(0.01, FAR));
+        // Max Draw Distance (138 cells): the end follows the range.
+        let far = (138 << 13) as f32;
+        assert!((fog_end(0.5, far) - 0.75 * far).abs() < 1.0);
     }
 
     #[test]

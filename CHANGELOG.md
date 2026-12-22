@@ -14,6 +14,17 @@ the release notes. The same history is on the [wiki](https://github.com/DukeCame
   repositioner, the pits) are not interpolated. Particles, sparks, tyre marks, rain and the
   headlights on the track are still drawn at 30 per second. Set it to Off to get the original's
   one frame per step.
+- **Max Draw Distance.** New line in Video Detail Options, on by default. The race draws the
+  objects of the whole map and the cars at any distance, instead of the original's 17 cells of the
+  track grid ahead of the camera. The weather fog moves back with the range, as in the original's
+  formula. Set it to Off for the original's range.
+
+### Performance
+
+- **Track colours.** The track meshes are no longer rewritten after loading. The colour of each
+  track vertex (the time of day and the headlights) lives in a single table that a vertex shader
+  reads, with the same formulas as before. Frames where the light changes went from 34–40 ms to
+  21–23 ms in the 24 Hours at night with Max Draw Distance, and the image is pixel-identical.
 
 ### Fixes
 

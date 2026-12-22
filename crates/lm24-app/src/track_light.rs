@@ -3,12 +3,15 @@
 //!
 //! The original rebuilds the palette of each cell in every frame with the light left by the clock
 //! (`FUN_004669e0`): the sun `0x6fd8f8/8fe/904`, the scene base `0x6fd90a..` and the tint
-//! `0x6fd940`. Here only the visible cells whose light changed are repainted.
+//! `0x6fd940`. Here only the visible cells whose light changed are repainted: the vertex colours of
+//! the meshes with [`CellColor`] are written into the colour table ([`TrackColors::base`]; the meshes
+//! do not change).
 
 use bevy::prelude::*;
 use lm24_engine::car::drawing_sun;
 use lm24_engine::render::{clock_direction, clock_light, color_lit_palette};
 use lm24_engine::world::CellColors;
+use lm24_render_bevy::track_colors::TrackColors;
 use lm24_render_bevy::{vertex_color, CellColor};
 
 /// What the clock gives the track: the sun (`sky`), the scene base (`sun`), the tint (`fog`) and
@@ -38,11 +41,6 @@ impl TrackLight {
             last: None,
             painted: vec![None; world.track.cells.len()],
         }
-    }
-
-    /// The light the meshes of the cell are painted with (`None` = the one from loading).
-    pub fn painted_with(&self, cell: usize) -> Option<LightKey> {
-        self.painted.get(cell).copied().flatten()
     }
 
     /// The cells to repaint with the light `key`: those in `visible` (all of them, without culling)
@@ -90,14 +88,18 @@ pub fn clock_key(r: &crate::frame::Clock) -> Option<LightKey> {
     (r.dark != 0).then_some((r.sky, r.sun, r.fog, environment))
 }
 
+/// How many track meshes [`repaint_track`] has repainted (for measurements).
+pub static REPAINTED_MESHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Repaints the meshes of the visible cells that still have another clock light.
 pub fn repaint_track(
     light: Option<ResMut<TrackLight>>,
     drawing: Option<Res<crate::drawing_bevy::FrameDrawing>>,
-    mesh_list: Query<(&CellColor, &Mesh3d)>,
-    meshes: Option<ResMut<Assets<Mesh>>>,
+    mesh_list: Query<&CellColor>,
+    table: Option<ResMut<TrackColors>>,
 ) {
-    let (Some(mut l), Some(d), Some(mut meshes)) = (light, drawing, meshes) else {
+    let _stopwatch = crate::fps_counter::stopwatch(crate::fps_counter::Part::Colouring);
+    let (Some(mut l), Some(d), Some(mut table)) = (light, drawing, table) else {
         return;
     };
     let Some(key) = clock_key(&d.frame_link.clock) else {
@@ -118,16 +120,16 @@ pub fn repaint_track(
     if palettes.is_empty() {
         return;
     }
-    for (cc, mesh) in &mesh_list {
-        let (Some(t), Some(mut m)) = (palettes.get(&cc.cell), meshes.get_mut(&mesh.0)) else {
-            continue;
-        };
-        let colors: Vec<[f32; 4]> = cc
-            .indices
-            .iter()
-            .map(|&i| vertex_color(t.get(i as usize).copied().unwrap_or([0, 0, 0])))
-            .collect();
-        m.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    for cc in &mesh_list {
+        let Some(t) = palettes.get(&cc.cell) else { continue };
+        let start = cc.start as usize;
+        let n = cc.indices.len().min(cc.count as usize);
+        let Some(base) = table.base.get_mut(start..start + n) else { continue };
+        for (b, &i) in base.iter_mut().zip(&cc.indices) {
+            *b = vertex_color(t.get(i as usize).copied().unwrap_or([0, 0, 0]));
+        }
+        table.dirty = true;
+        REPAINTED_MESHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

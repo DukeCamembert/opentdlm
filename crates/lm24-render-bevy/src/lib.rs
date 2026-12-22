@@ -27,6 +27,9 @@ use lm24_engine::world::World;
 pub mod raw_color;
 pub mod points_in_view;
 pub mod ui_add;
+pub mod track_colors;
+
+use track_colors::{TrackColors, TrackMaterial};
 
 /// Marker: a trackside panel that turns to face the camera ([`billboard_system`] rotates it around
 /// Y).
@@ -38,13 +41,16 @@ pub struct EdgePanel;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrackCell(pub usize);
 
-/// The colour index of each vertex of a track mesh (in `ATTRIBUTE_COLOR` order): the app repaints
-/// it with the cell palette on every frame where the clock light changes (`DrawObjectSprites`
-/// rebuilds the palette per frame).
+/// The colour index of each vertex of a track mesh (in vertex order; empty = the cell has no
+/// palette): the app repaints it with the cell palette on every frame where the clock light changes
+/// (`DrawObjectSprites` rebuilds the palette per frame). The mesh vertices take places
+/// `start .. start + count` of [`TrackColors`].
 #[derive(Component, Debug, Clone)]
 pub struct CellColor {
     pub cell: usize,
     pub indices: Vec<u16>,
+    pub start: u32,
+    pub count: u32,
 }
 
 /// Marks the track or panel mesh whose colour takes the night light (`· L >> 8`, `FUN_0044fa50` and
@@ -60,13 +66,16 @@ pub struct LitPassMaterials(pub Vec<Handle<StandardMaterial>>);
 
 /// Materials of the [`Darken`] meshes (the app applies `0x6fd404`) and each cell's box in u.
 #[derive(Resource, Debug, Clone, Default)]
-pub struct MaterialsThatDarken(
-    pub Vec<Handle<StandardMaterial>>,
-    pub Vec<[[i32; 2]; 3]>,
-    /// Materials of the opaque panels (also in `.0`): they take the tint `0x6fe23e` on all 4
-    /// vertices (`FUN_00457810`, `0x457823..0x45785b`, with material `+7 == 0`).
-    pub Vec<Handle<StandardMaterial>>,
-);
+pub struct MaterialsThatDarken {
+    /// The track ones without the colour table (the old path, without rendering).
+    pub track: Vec<Handle<StandardMaterial>>,
+    /// The track ones with the colour table.
+    pub track_table: Vec<Handle<TrackMaterial>>,
+    pub boxes: Vec<[[i32; 2]; 3]>,
+    /// The opaque panel ones: they take the tint `0x6fe23e` on all 4 vertices (`FUN_00457810`,
+    /// `0x457823..0x45785b`, with material `+7 == 0`).
+    pub opaque_panels: Vec<Handle<StandardMaterial>>,
+}
 
 /// Marker: this entity is part of the drawn car (body and wheels).
 ///
@@ -116,6 +125,7 @@ impl Plugin for PluginSceneRender {
             raw_color::MixInGamaPlugin,
             ui_add::SumInUiPlugin,
             points_in_view::ViewPointsPlugin,
+            track_colors::TrackColorsPlugin,
         ));
     }
 }
@@ -261,6 +271,7 @@ pub fn draw(
     // Each group (texture) becomes a mesh and a material.
     let mut track_materials: HashMap<(usize, u32, u8), Handle<StandardMaterial>> =
         HashMap::new();
+    let mut by_table: Vec<ByTable> = Vec::new();
     for ((index, cell, mode, class, from_grid), g) in groups {
         if g.count == 0 {
             continue;
@@ -284,8 +295,8 @@ pub fn draw(
             .clone();
         let mesh = meshes.add(g.mesh());
         let mut e = commands.spawn((
-            Mesh3d(mesh),
-            MeshMaterial3d(material),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
             Transform::IDENTITY,
             Visibility::Inherited,
             TrackCell(cell),
@@ -293,17 +304,30 @@ pub fn draw(
         if from_grid {
             e.insert(bevy::camera::visibility::RenderLayers::layer(TRACK_LAYER));
         }
-        if !g.colors.is_empty() && g.colors.len() == g.positions.len() {
+        let with_palette = !g.colors.is_empty() && g.colors.len() == g.positions.len();
+        let indices = if with_palette { g.color_indices.clone() } else { Vec::new() };
+        if with_palette {
             e.insert(CellColor {
                 cell,
-                indices: g.color_indices.clone(),
+                indices: indices.clone(),
+                start: 0,
+                count: g.positions.len() as u32,
             });
         }
         if class == 0 {
             e.insert(Darken);
         }
+        if class < 2 {
+            by_table.push(ByTable {
+                entity: e.id(),
+                mesh,
+                material,
+                cell,
+                indices,
+            });
+        }
     }
-    let mut that_darken: Vec<Handle<StandardMaterial>> = track_materials
+    let that_darken: Vec<Handle<StandardMaterial>> = track_materials
         .iter()
         .filter(|(k, _)| k.2 == 0)
         .map(|(_, m)| m.clone())
@@ -369,7 +393,6 @@ pub fn draw(
         .filter(|(k, _)| k.1 < 2)
         .map(|(_, m)| m.clone())
         .collect();
-    that_darken.extend(opaque_panels.iter().cloned());
     let boxes = world
         .track
         .cells
@@ -379,7 +402,13 @@ pub fn draw(
             [0, 1, 2].map(|k| [0, 1].map(|l| o[k] + i32::from(c.box_[2 * k + l])))
         })
         .collect();
-    commands.insert_resource(MaterialsThatDarken(that_darken, boxes, opaque_panels));
+    let darken = MaterialsThatDarken {
+        track: that_darken,
+        track_table: Vec::new(),
+        boxes,
+        opaque_panels,
+    };
+    commands.queue(move |w: &mut bevy::prelude::World| move_track_to_table(w, by_table, darken));
     commands.insert_resource(LitPassMaterials(
         track_materials
             .iter()
@@ -1253,6 +1282,131 @@ fn face_triangles(face: &CarFace) -> Vec<BodyTriangle> {
     let mut v = vec![face.triangle];
     v.extend(face.second);
     v
+}
+
+/// A track mesh (class 0 or 1) that moves to [`TrackColors`].
+struct ByTable {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
+    cell: usize,
+    indices: Vec<u16>,
+}
+
+/// `LM24_TRACK_COLOR_TABLE=0` leaves the track colour in the mesh, as before (for comparison).
+fn with_the_table() -> bool {
+    std::env::var("LM24_TRACK_COLOR_TABLE").ok().as_deref() != Some("0")
+}
+
+/// Moves the track meshes to [`TrackColors`]: the colour of each vertex goes into the table, the mesh
+/// keeps the vertex's place, and the material becomes the [`TrackMaterial`] with the same
+/// `StandardMaterial`. Without the table material (without rendering, or with
+/// `LM24_TRACK_COLOR_TABLE=0`) the table still exists, but meshes and materials stay as they were and
+/// the colours go to the meshes ([`TrackColors::in_mesh`]).
+fn move_track_to_table(
+    w: &mut bevy::prelude::World,
+    list: Vec<ByTable>,
+    mut darken: MaterialsThatDarken,
+) {
+    use bevy::mesh::VertexAttributeValues as V;
+    if list.is_empty()
+        || !w.contains_resource::<Assets<Mesh>>()
+        || !w.contains_resource::<Assets<StandardMaterial>>()
+    {
+        w.insert_resource(darken);
+        return;
+    }
+    let with_shader = with_the_table()
+        && w.contains_resource::<Assets<TrackMaterial>>()
+        && w.contains_resource::<Assets<bevy::render::storage::ShaderBuffer>>();
+    let mut base: Vec<[f32; 4]> = Vec::new();
+    let mut positions: Vec<[i32; 3]> = Vec::new();
+    let mut places: Vec<Option<(u32, u32)>> = Vec::with_capacity(list.len());
+    {
+        let mut meshes = w.resource_mut::<Assets<Mesh>>();
+        for p in &list {
+            let Some(mut m) = meshes.get_mut(&p.mesh) else {
+                places.push(None);
+                continue;
+            };
+            let n = m.count_vertices();
+            let start = base.len() as u32;
+            match m.attribute(Mesh::ATTRIBUTE_COLOR) {
+                Some(V::Float32x4(v)) if v.len() == n => base.extend_from_slice(v),
+                _ => base.extend(std::iter::repeat_n([1.0; 4], n)),
+            }
+            match m.attribute(Mesh::ATTRIBUTE_POSITION) {
+                Some(V::Float32x3(v)) if v.len() == n => {
+                    positions.extend(v.iter().map(|p| p.map(|c| (c * 4096.0).round() as i32)));
+                }
+                _ => positions.extend(std::iter::repeat_n([0; 3], n)),
+            }
+            if with_shader {
+                let mesh_places: Vec<[f32; 4]> =
+                    (start..start + n as u32).map(track_colors::place_in_color).collect();
+                m.insert_attribute(Mesh::ATTRIBUTE_COLOR, mesh_places);
+            }
+            places.push(Some((start, n as u32)));
+        }
+    }
+    let buffer = if with_shader {
+        w.resource_mut::<Assets<bevy::render::storage::ShaderBuffer>>()
+            .add(track_colors::table_buffer(&base))
+    } else {
+        Handle::default()
+    };
+    let mut new: HashMap<AssetId<StandardMaterial>, Handle<TrackMaterial>> = HashMap::new();
+    for (p, place) in list.iter().zip(&places) {
+        let Some((start, count)) = *place else { continue };
+        let color = CellColor {
+            cell: p.cell,
+            indices: p.indices.clone(),
+            start,
+            count,
+        };
+        if !with_shader {
+            if let Ok(mut e) = w.get_entity_mut(p.entity) {
+                e.insert(color);
+            }
+            continue;
+        }
+        let h = match new.get(&p.material.id()) {
+            Some(h) => h.clone(),
+            None => {
+                let Some(m) = w.resource::<Assets<StandardMaterial>>().get(&p.material).cloned() else {
+                    continue;
+                };
+                let h = w.resource_mut::<Assets<TrackMaterial>>().add(TrackMaterial {
+                    base: m,
+                    extension: track_colors::ColorTable { colors: buffer.clone() },
+                });
+                new.insert(p.material.id(), h.clone());
+                h
+            }
+        };
+        if let Ok(mut e) = w.get_entity_mut(p.entity) {
+            e.remove::<MeshMaterial3d<StandardMaterial>>();
+            e.insert((MeshMaterial3d(h), color));
+        }
+    }
+    darken.track_table = darken.track.iter().filter_map(|m| new.get(&m.id()).cloned()).collect();
+    darken.track.retain(|m| !new.contains_key(&m.id()));
+    println!(
+        "track colour table: {} vertices, {} meshes, {} materials{}",
+        base.len(),
+        places.iter().flatten().count(),
+        new.len(),
+        if with_shader { "" } else { " (the colours go to the meshes)" }
+    );
+    w.insert_resource(darken);
+    w.insert_resource(TrackColors {
+        buffer,
+        ratio: vec![1.0; base.len()],
+        base,
+        positions,
+        dirty: false,
+        in_mesh: !with_shader,
+    });
 }
 
 /// A group of faces with the same texture (one mesh).

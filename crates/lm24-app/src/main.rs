@@ -1309,6 +1309,17 @@ fn mount_scene(
     // The drawing runs in each frame (`drawing_bevy`) over the mounted `Scene`.
     {
         let mut d = drawing_bevy::FrameDrawing::new(base_scene, &world.track);
+        // *Max Draw Distance* (improvement of screen 8): the cells of the whole map and the cars at any
+        // distance, instead of the original's 17 cells.
+        if choice.max_draw_distance {
+            let g = &mut d.link.data_track.grid;
+            g.lod = race_drawing::whole_map_lod(g.width, g.height);
+        }
+        println!(
+            "draw range: {} cells{}",
+            race_drawing::lod_in_cells(d.link.data_track.grid.lod),
+            if choice.max_draw_distance { " (Max Draw Distance, improvement)" } else { " (the original)" }
+        );
         // The car LOD thresholds (`FUN_004235d0` from Car Detail); Max has none.
         d.lod_thresholds = (!car_at_maximum)
             .then(|| lm24_engine::car::thresholds_for_detail(choice.car_detail));

@@ -29,6 +29,14 @@ pub const NEAR: f32 = 128.0;
 /// `0x6c9f80 = 0x70678c << 13`, with `0x70678c = 17` (139264,0).
 pub const FAR: f32 = (17 << 13) as f32;
 
+/// The `0x6c9f80` for any `0x6fd7b8` (`0x70678c << 13`): [`FAR`] with the default; the *Max Draw
+/// Distance* improvement takes it to the whole map ([`crate::race_drawing::whole_map_lod`]). Never
+/// below [`FAR`]: in the normal game `0x6fd7b8` never goes below the default (only the debug menu
+/// changes it), and an empty grid (tests, `lod` 0) must not cut every car.
+pub fn far_for_lod(lod: i32) -> f32 {
+    ((crate::race_drawing::lod_in_cells(lod) << 13) as f32).max(FAR)
+}
+
 impl DrawingScreen {
     /// The limits that `SetViewport` of `d3ddll` (`0x100036f0`) writes for the rectangle of the
     /// view.
@@ -318,6 +326,9 @@ mod tests {
         assert_eq!((e.esq, e.dir, e.top, e.low), (0.0, 799.0, 0.0, 599.0));
         assert_eq!((e.center_x, e.center_y), (400.0, 300.0));
         assert_eq!((e.near, e.far), (128.0, 139_264.0));
+        assert_eq!(far_for_lod(crate::drawing_binding::LOD_OMISSO), FAR);
+        assert_eq!(far_for_lod(0), FAR, "the empty grid keeps the original's");
+        assert_eq!(far_for_lod(100 * 5), (100 << 13) as f32);
     }
 
     #[test]

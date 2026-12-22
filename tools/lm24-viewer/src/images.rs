@@ -1,8 +1,10 @@
 //! **The images** (the «Images» tab): the track and car textures, the frontend pack images, the
 //! loading screens and the map of the track script.
 //!
-//! Everything is read from the installation when picked (nothing is stored in the repository).
-//! Images are shown with hard pixels (no filtering), at the chosen scale.
+//! Everything is read from the installation when picked (nothing is stored in the repository). The
+//! [`Source::Folder`] source reads the `.tga` and `.f24` files of any folder typed in the interface
+//! (with its subfolders), for example that of another version of the game. Images are shown with
+//! hard pixels (no filtering), at the chosen scale.
 
 use std::path::{Path, PathBuf};
 
@@ -33,17 +35,20 @@ pub enum Source {
     Loading,
     /// The map of the chosen track's `.ls` (the command positions).
     Script,
+    /// The `.tga` and `.f24` files of any folder ([`Images::folder`]) and its subfolders.
+    Folder,
 }
 
 impl Source {
     /// All of them, in list order.
-    pub const ALL: [Source; 6] = [
+    pub const ALL: [Source; 7] = [
         Source::TrackTex,
         Source::CarTex,
         Source::Pack,
         Source::FrontendF24,
         Source::Loading,
         Source::Script,
+        Source::Folder,
     ];
 
     /// The name in the interface.
@@ -55,6 +60,7 @@ impl Source {
             Source::FrontendF24 => "Frontend images (.f24)",
             Source::Loading => "Loading screens (.tga)",
             Source::Script => "Track script map (.ls)",
+            Source::Folder => "TGA and F24 files (any folder)",
         }
     }
 
@@ -99,7 +105,12 @@ pub struct Images {
     /// The script points (source `Script`).
     pub markers: Vec<Marker>,
     pub error: Option<String>,
-    /// Which (source, track) the list was read for.
+    /// The folder of the [`Source::Folder`] source (empty = the installation's `Data`, set on the
+    /// first read).
+    pub folder: String,
+    /// Goes up on each «Read» of the folder, so the list is read again.
+    pub folder_reads: usize,
+    /// Which (source, track or folder read) the list was read for.
     read_for: Option<(Source, usize)>,
     /// The entry that is decoded.
     decoded: Option<usize>,
@@ -119,6 +130,8 @@ impl Default for Images {
             scale: 0.0,
             markers: Vec::new(),
             error: None,
+            folder: String::new(),
+            folder_reads: 0,
             read_for: None,
             decoded: None,
         }
@@ -141,6 +154,33 @@ fn track_ls(state: &State) -> Option<PathBuf> {
 
 fn pack(state: &State) -> PathBuf {
     data(state).join("Frontend").join("lemans.pck")
+}
+
+/// The `.tga` and `.f24` files of `root` and its subfolders, as paths relative to `root`, by name.
+pub fn images_in_folder(root: &Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        for e in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                pending.push(p);
+            } else if is_image(&p) {
+                if let Ok(rel) = p.strip_prefix(root) {
+                    v.push(rel.to_path_buf());
+                }
+            }
+        }
+    }
+    v.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    v
+}
+
+/// `.tga` or `.f24`, ignoring case (the installation has `track16.F24`).
+fn is_image(p: &Path) -> bool {
+    p.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("tga") || s.eq_ignore_ascii_case("f24"))
 }
 
 /// The files of a folder with extension `ext`, by name.
@@ -211,7 +251,17 @@ pub fn marker_color(kind: &str) -> egui::Color32 {
 impl Images {
     /// Reads the list again if the source (or the track, for per-track sources) changed.
     pub fn update_list(&mut self, state: &State) {
-        let key = (self.source, if self.source.per_track() { state.track } else { 0 });
+        if self.source == Source::Folder && self.folder.trim().is_empty() {
+            self.folder = data(state).display().to_string();
+        }
+        let key = (
+            self.source,
+            match self.source {
+                f if f.per_track() => state.track,
+                Source::Folder => self.folder_reads,
+                _ => 0,
+            },
+        );
         if self.read_for == Some(key) {
             return;
         }
@@ -284,6 +334,21 @@ impl Images {
                     note: String::new(),
                 })
                 .collect(),
+            Source::Folder => {
+                let root = PathBuf::from(self.folder.trim());
+                if !root.is_dir() {
+                    return Err(format!("{}: not a folder", root.display()));
+                }
+                images_in_folder(&root)
+                    .into_iter()
+                    .map(|rel| Entry {
+                        note: std::fs::metadata(root.join(&rel))
+                            .map(|m| format!("{} bytes", m.len()))
+                            .unwrap_or_default(),
+                        name: rel.to_string_lossy().into_owned(),
+                    })
+                    .collect()
+            }
             Source::Script => {
                 let p = track_ls(state).ok_or("no track")?;
                 let ls = LevelScript::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -419,6 +484,31 @@ impl Images {
                     vec![("File", name), ("Size", format!("{}×{}", img.width, img.height))],
                 ))
             }
+            Source::Folder => {
+                let p = Path::new(self.folder.trim()).join(&name);
+                let tga = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("tga"));
+                let (w, h, rgba, format) = if tga {
+                    let img = TgaImage::open(&p).map_err(|e| e.to_string())?;
+                    (img.width as usize, img.height as usize, img.rgba, "TGA")
+                } else {
+                    let img = F24Image::open(&p).map_err(|e| e.to_string())?;
+                    let (w, h) = (img.width() as usize, img.height() as usize);
+                    (w, h, img.to_rgba8(ChannelOrder::Rgb), "F24")
+                };
+                Ok((
+                    w,
+                    h,
+                    rgba,
+                    vec![
+                        ("File", name),
+                        ("Format", format.to_string()),
+                        ("Size", format!("{w}×{h}")),
+                    ],
+                ))
+            }
             Source::Script => Err("the script is not an image".to_string()),
         }
     }
@@ -514,6 +604,51 @@ mod tests {
                 im.size[1]
             );
         }
+    }
+
+    /// The free folder finds the `.tga` and `.f24` files in the subfolders (with the extension in
+    /// capitals) and leaves the rest out. No installation: a temporary folder with empty files.
+    #[test]
+    fn the_free_folder_sees_the_subfolders() {
+        let root = std::env::temp_dir().join(format!("lm24_viewer_folder_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Frontend").join("Demo")).unwrap();
+        for f in ["a.tga", "Frontend/b.f24", "Frontend/Demo/C.F24", "Frontend/readme.txt"] {
+            std::fs::write(root.join(f), b"").unwrap();
+        }
+        let v: Vec<String> = images_in_folder(&root)
+            .iter()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(v, ["a.tga", "Frontend/b.f24", "Frontend/Demo/C.F24"]);
+    }
+
+    /// Every image of the folder `LM24_IMAGE_FOLDER` reads (e.g. the `Data` of another version of
+    /// the game). Ignored: it needs the folder.
+    #[test]
+    #[ignore]
+    fn every_image_of_the_folder_reads() {
+        let folder = std::env::var("LM24_IMAGE_FOLDER").expect("LM24_IMAGE_FOLDER");
+        let state = State::at_startup(&[]);
+        let ctx = egui::Context::default();
+        let mut im = Images {
+            source: Source::Folder,
+            folder,
+            ..Images::default()
+        };
+        im.update_list(&state);
+        assert!(im.error.is_none(), "{:?}", im.error);
+        let mut failures = Vec::new();
+        for i in 0..im.list.len() {
+            im.chosen = Some(i);
+            im.decode(&state, &ctx);
+            if im.texture.is_none() {
+                failures.push(format!("{}: {:?}", im.list[i].name, im.error));
+            }
+        }
+        println!("{} images, {} failures", im.list.len(), failures.len());
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]

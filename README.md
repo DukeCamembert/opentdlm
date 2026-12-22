@@ -161,8 +161,9 @@ folder. `lm24-setup.exe` also runs on its own; without a packed program it insta
 `lm24-app.exe` next to it, and nothing else.
 
 The debug viewer opens the installed tracks, with a car on the grid if you pick one, and has a
-tab for the textures, the frontend images, the loading screens and the track script maps. It
-draws with the same code as the game and never writes to the game folder:
+tab for the textures, the frontend images, the loading screens, the track script maps and the
+`.tga` and `.f24` files of any folder. It draws with the same code as the game and never writes
+to the game folder:
 
 ```powershell
 cargo run --release -p lm24-viewer                                  # the first installed track

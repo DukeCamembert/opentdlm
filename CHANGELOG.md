@@ -45,6 +45,9 @@ the release notes. The same history is on the [wiki](https://github.com/DukeCame
   to 3 (the coarsest). `LM24_CAR_LOD`, if set, wins over it.
 - **Drawing.** A new section with two switches: triangle edges (wireframe) over the whole scene,
   and bilinear texture filtering (on by default; off shows each texture pixel as a square).
+- **TGA and F24 files from any folder.** A new source in the Images tab lists every `.tga` and
+  `.f24` of a folder you type, with its subfolders (for example the `Data` folder of another
+  version of the game), and shows them.
 
 ## v0.1.3 (2026-12-21)
 

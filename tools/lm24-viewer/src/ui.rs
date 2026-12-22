@@ -453,6 +453,17 @@ fn image_choices(ui: &mut Ui, state: &mut State, images: &mut Images) {
                 ui.selectable_value(&mut images.source, f, f.name());
             }
         });
+    if images.source == Source::Folder {
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut images.folder)
+                .hint_text("C:\\folder\\with\\images")
+                .desired_width(f32::INFINITY),
+        );
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.button("Read the folder").clicked() || enter {
+            images.folder_reads += 1;
+        }
+    }
     if matches!(images.source, Source::TrackTex | Source::Script) {
         let mut new = state.track;
         egui::ComboBox::from_id_salt("image_track")

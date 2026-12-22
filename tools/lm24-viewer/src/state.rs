@@ -73,6 +73,15 @@ pub struct State {
     pub brakes: i32,
     /// The damage in the 12 body zones (0..[`crate::effects::MAX_DAMAGE`], `effects.rs`).
     pub damage: i32,
+    /// The forced car LOD strip (`None` = the game's with the car close, the finest; `Some(0..3)` =
+    /// that strip; [`lm24_engine::car::Car::forced_lod`]). Rebuilds the scene.
+    pub car_lod: Option<u32>,
+    /// The triangle edges drawn over the scene (Bevy's `WireframePlugin`).
+    pub wireframe: bool,
+    /// Texture filtering: bilinear (as the translator creates them) or the nearest pixel.
+    pub bilinear: bool,
+    /// How many scene builds have run (the filtering is reapplied to the new textures).
+    pub builds: u32,
     /// The car list filter (free text).
     pub filter: String,
     /// Requests a new scene build.
@@ -175,6 +184,10 @@ impl State {
             headlights: false,
             brakes: 0,
             damage: 0,
+            car_lod: None,
+            wireframe: false,
+            bilinear: true,
+            builds: 0,
             filter: String::new(),
             requested: true,
             info: None,

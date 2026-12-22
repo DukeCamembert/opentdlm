@@ -28,6 +28,13 @@ the release notes. The same history is on the [wiki](https://github.com/DukeCame
 - **Test Car telemetry.** As in the original, the telemetry is not cleared between test races:
   each race records over what the previous one left.
 
+### Viewer
+
+- **Car LOD.** A new box in the Car section picks one of the car's 4 models, from 0 (the finest)
+  to 3 (the coarsest). `LM24_CAR_LOD`, if set, wins over it.
+- **Drawing.** A new section with two switches: triangle edges (wireframe) over the whole scene,
+  and bilinear texture filtering (on by default; off shows each texture pixel as a square).
+
 ## v0.1.3 (2026-12-21)
 
 ### Improvements over the original

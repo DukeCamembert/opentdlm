@@ -169,7 +169,9 @@ $env:CAR = "LMCAR08"; cargo run --release -p lm24-viewer           # with that c
 ```
 
 In the 3D view: right button and drag to turn, mouse wheel to zoom, `W A S D` to move, `Space` /
-`Ctrl` to go up / down, `Shift` to go faster, `R` to reset the view.
+`Ctrl` to go up / down, `Shift` to go faster, `R` to reset the view. The panel also forces the
+car's LOD model and has a Drawing section with the triangle edges (wireframe) and bilinear
+filtering.
 
 Releases are built by `.github/workflows/release.yml`, which only creates drafts; publishing is
 manual. The release tag must be `v` plus the version in `crates/lm24-setup/Cargo.toml`, because the

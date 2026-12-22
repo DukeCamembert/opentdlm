@@ -60,6 +60,7 @@ fn car(groups: Vec<ColorGroup>, normal: Vec<[i16; 3]>, c4c: Vec<u16>) -> Car {
         normal,
         wheels: Vec::new(),
         all_strips: false,
+        forced_lod: None,
     }
 }
 

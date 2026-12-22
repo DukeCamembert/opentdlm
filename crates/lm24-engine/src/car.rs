@@ -106,14 +106,18 @@ pub fn level_per_distance_with(depth: f32, thresholds: [f32; 3]) -> u32 {
 }
 
 /// The geometry strip: `LM24_CAR_LOD` always wins (`all` or a non-number = the 4 strips, `0`..`3`
-/// = that strip); without it, the 4 strips if the car asks for them ([`Car::all_strips`]),
-/// otherwise strip 0 (the finest).
-pub fn lod_level_with(env: Option<&str>, all_strips: bool) -> Option<u32> {
+/// = that strip); without it, the forced strip ([`Car::forced_lod`], the viewer's choice); without
+/// that, the 4 strips if the car asks for them ([`Car::all_strips`]), otherwise strip 0 (the
+/// finest). Anything above 3 stays at 3, in the forced strip too.
+pub fn lod_level_with(env: Option<&str>, forced: Option<u32>, all_strips: bool) -> Option<u32> {
     match env {
         Some("all") => None,
         Some(s) => s.trim().parse::<u32>().ok().map(|n| n.min(3)),
-        None if all_strips => None,
-        None => Some(0),
+        None => match forced {
+            Some(n) => Some(n.min(3)),
+            None if all_strips => None,
+            None => Some(0),
+        },
     }
 }
 
@@ -579,6 +583,10 @@ pub struct Car {
     /// in the copies the race draws: one mesh per strip, showing per car and per frame the one of
     /// the `PrepareObjectModel` level ([`Car::face_strip`]). Off with Car Detail Max (improvement).
     pub all_strips: bool,
+    /// A **forced** LOD strip (`0` = the finest .. `3` = the coarsest), or `None`. Only the viewer
+    /// uses it; the game leaves it `None`. It wins over [`Car::all_strips`]; `LM24_CAR_LOD` wins
+    /// over it.
+    pub forced_lod: Option<u32>,
 }
 
 impl Car {
@@ -679,6 +687,7 @@ impl Car {
             normal: lm.normals,
             wheels,
             all_strips: false,
+            forced_lod: None,
         })
     }
 
@@ -883,7 +892,11 @@ impl Car {
     /// The requested LOD strip: with [`Car::all_strips`] the 4 (`None`; the drawing picks one per
     /// frame, as `PrepareObjectModel` `0x45d620`), otherwise strip 0.
     fn lod_level(&self) -> Option<u32> {
-        lod_level_with(std::env::var("LM24_CAR_LOD").ok().as_deref(), self.all_strips)
+        lod_level_with(
+            std::env::var("LM24_CAR_LOD").ok().as_deref(),
+            self.forced_lod,
+            self.all_strips,
+        )
     }
 
     /// The LOD level (`0..3`, the `model+0xe0` that draws it) of face `k` of [`Car::geometry`]:
@@ -2334,13 +2347,17 @@ mod tests {
     /// the pure function so the process environment is not touched.
     #[test]
     fn env_wins_and_the_4_strips_are_the_second_option() {
-        assert_eq!(lod_level_with(Some("1"), true), Some(1));
-        assert_eq!(lod_level_with(Some(" 2 "), false), Some(2));
-        assert_eq!(lod_level_with(Some("9"), false), Some(3), "above 3 stays at 3");
-        assert_eq!(lod_level_with(Some("all"), false), None);
-        assert_eq!(lod_level_with(Some("garbage"), false), None);
-        assert_eq!(lod_level_with(None, true), None);
-        assert_eq!(lod_level_with(None, false), Some(0));
+        assert_eq!(lod_level_with(Some("1"), None, true), Some(1));
+        assert_eq!(lod_level_with(Some(" 2 "), None, false), Some(2));
+        assert_eq!(lod_level_with(Some("9"), None, false), Some(3), "above 3 stays at 3");
+        assert_eq!(lod_level_with(Some("all"), None, false), None);
+        assert_eq!(lod_level_with(Some("garbage"), None, false), None);
+        assert_eq!(lod_level_with(None, None, true), None);
+        assert_eq!(lod_level_with(None, None, false), Some(0));
+        // The forced strip (the viewer): wins over the 4 strips, loses to the env.
+        assert_eq!(lod_level_with(None, Some(2), true), Some(2));
+        assert_eq!(lod_level_with(None, Some(7), false), Some(3), "above 3 stays at 3");
+        assert_eq!(lod_level_with(Some("1"), Some(2), false), Some(1));
     }
 
     #[test]

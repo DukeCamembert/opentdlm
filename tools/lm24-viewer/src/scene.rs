@@ -88,6 +88,7 @@ pub fn rebuild(
             );
             state.info = Some(info);
             state.error = None;
+            state.builds = state.builds.wrapping_add(1);
             // (track, with a car)
             let now = (state.track, state.car.is_some());
             let new_car = now.1 && built.is_some_and(|(_, had)| !had);
@@ -156,7 +157,11 @@ fn build(
     // --- The car ---------------------------------------------------------------------------
     let car: Option<Car> = match state.car.and_then(|i| state.cars.get(i)) {
         Some(k) => {
-            Some(Car::from_install(root, &k.section).map_err(|e| format!("{}: {e}", k.section))?)
+            let mut c =
+                Car::from_install(root, &k.section).map_err(|e| format!("{}: {e}", k.section))?;
+            // The LOD strip chosen in the panel (`LM24_CAR_LOD` wins over it, if set).
+            c.forced_lod = state.car_lod;
+            Some(c)
         }
         None => None,
     };

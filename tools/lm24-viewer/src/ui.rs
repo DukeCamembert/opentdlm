@@ -311,6 +311,32 @@ fn choices(
                 state.requested = true;
             }
 
+            // The LOD strip: rebuilds the scene.
+            let lod_name = |l: Option<u32>| match l {
+                None => "the game's (close, the finest)".to_string(),
+                Some(0) => "0 · the finest".to_string(),
+                Some(3) => "3 · the coarsest".to_string(),
+                Some(n) => n.to_string(),
+            };
+            let mut lod = state.car_lod;
+            egui::ComboBox::from_label("car LOD")
+                .selected_text(lod_name(lod))
+                .show_ui(ui, |ui| {
+                    for l in [None, Some(0), Some(1), Some(2), Some(3)] {
+                        ui.selectable_value(&mut lod, l, lod_name(l));
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Each car has 4 models, from the finest (0) to the coarsest (3). The game \
+                     switches model by the distance to the camera; here the chosen one stays. \
+                     LM24_CAR_LOD, if set, wins over this choice.",
+                );
+            if lod != state.car_lod {
+                state.car_lod = lod;
+                state.requested = true;
+            }
+
             // --- Car effects (no scene rebuild) ------------------------------------------------
             heading(ui, "Car effects");
             ui.checkbox(&mut state.headlights, "headlights on");
@@ -328,6 +354,15 @@ fn choices(
                  go out, as in the game.",
             );
         }
+
+        // --- Drawing (no scene rebuild) ----------------------------------------------------------
+        heading(ui, "Drawing");
+        ui.checkbox(&mut state.wireframe, "triangle edges (wireframe)")
+            .on_hover_text("The edges of every triangle drawn over the scene.");
+        ui.checkbox(&mut state.bilinear, "bilinear filtering").on_hover_text(
+            "On: textures are smoothed between pixels. Off: each texture pixel shows as a \
+             square (the nearest pixel).",
+        );
 
         ui.add_space(8.0);
         ui.separator();

@@ -1935,6 +1935,7 @@ mod tests {
             normal: Vec::new(),
             wheels,
             all_strips: false,
+            forced_lod: None,
         }
     }
 
@@ -2008,6 +2009,7 @@ mod tests {
             normal: Vec::new(),
             wheels: Vec::new(),
             all_strips: false,
+            forced_lod: None,
         }
     }
 

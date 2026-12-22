@@ -26,6 +26,7 @@ use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext};
 
 mod camera;
+mod drawing;
 mod effects;
 mod images;
 mod scene;
@@ -61,6 +62,9 @@ fn main() {
     }))
     .add_plugins(EguiPlugin::default())
     .add_plugins(lm24_render_bevy::PluginSceneRender)
+    // The triangle edges (`drawing.rs`). On a GPU without `POLYGON_MODE_LINE` the plugin does not
+    // load and leaves a warning in the log.
+    .add_plugins(bevy::pbr::wireframe::WireframePlugin::default())
     .insert_resource(state)
     .init_resource::<images::Images>()
     .init_resource::<wheels::SceneWheels>()
@@ -69,6 +73,7 @@ fn main() {
     .add_systems(Startup, startup)
     .add_systems(EguiPrimaryContextPass, (ui::style, ui::panels).chain())
     .add_systems(Update, (scene::rebuild, cameras_for_tab, screenshot_if_asked))
+    .add_systems(Update, (drawing::wireframe, drawing::filtering.after(scene::rebuild)))
     .add_systems(
         Update,
         ui::toggle_menus.run_if(not(bevy_egui::input::egui_wants_any_keyboard_input)),

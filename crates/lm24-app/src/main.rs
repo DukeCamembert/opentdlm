@@ -595,6 +595,7 @@ fn mount_scene(
     sound_options: Option<Res<sound::RaceSoundOptions>>,
     race_session: Option<Res<branch_binding::RaceSession>>,
     demo_camera: Option<Res<demo_camera::KeptDemoCamera>>,
+    app_menus: Option<Res<menus::AppMenus>>,
 ) {
     // The phase goes to the race before anything else.
     *phase = menus::Phase::Race;
@@ -757,6 +758,11 @@ fn mount_scene(
     );
     // The gearbox of the menu (automatic = option 0) reaches the player.
     race.player.input.automatic = choice.automatic;
+    // The telemetry (`+0x210b4..`) belongs to the shared block, which only `Globals_BEGIN` zeroes,
+    // once when the program opens: the race records over what the previous one left.
+    if let Some(m) = app_menus.as_deref() {
+        race.telemetry = lm24_engine::telemetry::TelemetryRecorder::from_block(&m.0.menus.telemetry);
+    }
     // The `spot` above came from the cameras of the `.ls` (TV cameras). The real start is that of
     // the grid.
     spot = Vec3::from(race.start_positions()[0]);

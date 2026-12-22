@@ -10,6 +10,13 @@
 //!   `× 0x780` and divided by the constant `0xb11fd3b9 >> 45`;
 //! - the speed, the accelerations along and across `v` normalised in Q12 (`FUN_0042a750`), and the
 //!   track node.
+//!
+//! **Nobody zeroes the block between races**: the only writers of `+0x210b4`/`+0x210b8` are
+//! `0x47a9c0` and `0x47a9cc`; the whole shared block (`0x6c9fb4`, `0x240bc` bytes) is only zeroed by
+//! `Globals_BEGIN` (`RtlZeroMemory`, `0x4503af`), which runs once when the program opens (the latch
+//! `0x6ee098`). `frontend.dll` only reads it. So the highest node stays the highest of all test
+//! races since start-up, and the arrays keep the old samples beyond the last one. The race starts
+//! with the block the menus keep ([`TelemetryRecorder::from_block`]).
 
 use crate::frontend::{TelemetryData, TELEMETRY_SAMPLES};
 
@@ -73,6 +80,25 @@ impl Default for TelemetryRecorder {
 }
 
 impl TelemetryRecorder {
+    /// The recorder with what the block already holds (what the previous test race left). The
+    /// arrays always have [`TELEMETRY_SAMPLES`] positions (the rest is 0, like the zeroed block).
+    #[must_use]
+    pub fn from_block(d: &TelemetryData) -> Self {
+        let full = |v: &Vec<i32>| {
+            let mut v = v.clone();
+            v.resize(TELEMETRY_SAMPLES, 0);
+            v
+        };
+        Self {
+            largest_node: d.positions_per_lap,
+            samples: d.samples,
+            longitudinal: full(&d.longitudinal),
+            lateral: full(&d.lateral),
+            speed: full(&d.speed),
+            position: full(&d.position),
+        }
+    }
+
     /// One pass through `0x47a7a1..0x47a9d2`. `step_4bc828` is `DAT_004bc828` at that moment. The
     /// caller only runs it with `+0x20c78` on and not paused.
     pub fn save(&mut self, c: &CarInTelemetry, step_4bc828: i32) {
@@ -128,6 +154,23 @@ mod tests {
         assert_eq!(divide(-1, M_4A4944, 0x24), -1);
         assert_eq!(divide(-30, M_4A4944, 0x24), -1);
         assert_eq!(divide(-31, M_4A4944, 0x24), -2);
+    }
+
+    /// The block is not zeroed between races: the next race starts with what the previous one left
+    /// and the highest node stays the highest of both.
+    #[test]
+    fn the_next_race_starts_with_the_previous_block() {
+        let c = CarInTelemetry { speed: [0, 0, 100], previous_speed: [0, 0, 100], c4ac: 0, node: 40 };
+        let mut g = TelemetryRecorder::default();
+        g.save(&c, 30 * 8);
+        let block = g.data();
+        let mut h = TelemetryRecorder::from_block(&block);
+        assert_eq!(h, g);
+        h.save(&CarInTelemetry { node: 12, ..c }, 0);
+        assert_eq!((h.largest_node, h.samples), (40, 0), "the previous race's highest node stays");
+        assert_eq!(h.position[5], 40, "the old samples stay beyond the last one");
+        let empty = TelemetryRecorder::from_block(&TelemetryData::default());
+        assert_eq!(empty, TelemetryRecorder::default());
     }
 
     #[test]

@@ -1701,7 +1701,10 @@ impl Race {
         if self.player.car_4ac_body != 0 || self.session.exhausted_time_9fd6cc {
             return false;
         }
-        self.player.car_gate_hit_lines.push(0x64);
+        // `0x47afec`: the line is silent in the replay (`DAT_004bc816`); the rest runs the same.
+        if !self.replay_4bc816 {
+            self.player.car_gate_hit_lines.push(0x64);
+        }
         self.player.car.finished = true;
         self.player.car.tyre_worn = false;
         self.session.exhausted_time_9fd6cc = true;
@@ -3267,6 +3270,32 @@ impl Race {
             }
             if s.reduce_2094 {
                 self.player.c2094 = bx::two_temperature_thirds(self.player.c2094);
+            }
+            // `0x42c06a..0x42c075`: with the player's `+0x55c` outside `PlayerDrive`
+            // (`0x6c1b20 = 0x439410`; only when the AI drives it) `CarSpinOut` calls
+            // `(*0x6c15d8)(car, 0)`, the pointer's only value (`CarsComp_BEGIN` `0x439363`:
+            // `FUN_00435900`), as for the opponents. The player's fuel is `c2090`.
+            if s.flame_6c15d8 {
+                if let Some(body) = driver.body.as_mut() {
+                    body.c_2090 = self.player.c2090;
+                    let rng = &mut self.smoke.rng;
+                    crate::ai_body::stop_435900(
+                        body,
+                        || {
+                            use lm24_engine::particles::Random;
+                            rng.rand_module(100)
+                        },
+                        self.player.dat_7062e0,
+                        self.player.dat_706264,
+                        i32::from(self.player.race_options.pits_on),
+                        i32::from(self.player.race_options.pro),
+                    );
+                    self.player.c2090 = body.c_2090;
+                }
+                // `(*0x6c79c0)(car)` = `FUN_0047b490`: the repair.
+                driver.car.damage_zones = [0; 12];
+                driver.car.start_pieces = 0;
+                driver.car.tyre_wear = 0;
             }
             if let Some(f) = s.line {
                 // The player's `ComPlay` queue, played by the commentator.

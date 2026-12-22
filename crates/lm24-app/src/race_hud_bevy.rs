@@ -1838,8 +1838,15 @@ pub fn draw_race_hud(
     // clock. The symbol and the notices (`FUN_0041b240`) still run.
     let in_replay =
         frame.as_deref().is_some_and(|f| f.sub_replay) && matches!(mode, 1 | 2 | 3 | 9 | 10 | 11);
-    let only_opening_or_replay = only_opening || in_replay;
-    let practice = mode == 0 && !only_opening;
+    // The pit menu open (`DAT_004bc80c`): each branch tests it before drawing and jumps to the
+    // common end `0x40849e` (`0x407165`, `0x407374`, `0x407579`, `0x407719`, `0x4078a4`, `0x407a18`,
+    // `0x407c2a`, `0x407f1e`, `0x40829a`; type 5 at `0x41d614`), which only sets the view to the full
+    // screen (`0x408501`) and draws the *SAVE GAME* notice (`0x6c15c8`, on the pit panel). No band,
+    // panels, speedometer, boxes or clock; the notices (`FUN_0041b240`) and the replay symbol still
+    // run.
+    let pit_open = screen.as_deref().is_some_and(|e| e.transition_4bc80c);
+    let only_opening_or_replay = only_opening || in_replay || pit_open;
+    let practice = mode == 0 && !only_opening && !pit_open;
     // `DAT_006eac30`: the track (the times of `FUN_0041a060`/`FUN_0041a2a0` on track 7).
     let track_6eac30 = choice.as_deref().and_then(|e| e.track).map_or(0, |n| n as i32);
     // Time Attack (`0x407bd9`): the top band, the bonus, the position, the laps, the car panel and
@@ -1855,7 +1862,14 @@ pub fn draw_race_hud(
     let attract = mode == 8 && !only_opening;
     let (true, true, Some(race), Some(_)) = (
         *phase == Phase::Race,
-        practice || time_attack || challenge || with_boxes || attract || only_opening || in_replay,
+        practice
+            || time_attack
+            || challenge
+            || with_boxes
+            || attract
+            || only_opening
+            || in_replay
+            || pit_open,
         race,
         window.iter().next(),
     ) else {
@@ -2173,8 +2187,9 @@ pub fn draw_race_hud(
             .get(i)
             .map_or((0, 0), |r| (i32::from(r.width), i32::from(r.height)))
     };
-    // In the replay the branch does not reach `ArdDisplay_DrawSpeedo`: no panel.
-    let mut cmds = if in_replay {
+    // In the replay and with the pit menu open the branch does not reach `ArdDisplay_DrawSpeedo`:
+    // no panel.
+    let mut cmds = if in_replay || pit_open {
         Vec::new()
     } else {
         crate::race_hud::car_panel(
@@ -2188,7 +2203,7 @@ pub fn draw_race_hud(
     };
     // `FUN_00417f00` at the end of each panel, only with Pits On and Professional.
     let player = &race.0.player;
-    if player.race_options.pits_on && player.race_options.pro && !in_replay {
+    if player.race_options.pits_on && player.race_options.pro && !in_replay && !pit_open {
         if let Some(tires) = player.tires {
             cmds.extend(crate::race_hud::professional_panel(
                 &crate::race_hud::ProfessionalInput {

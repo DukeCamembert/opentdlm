@@ -730,13 +730,17 @@ impl FrameEffects for AppEffects<'_> {
             }
             f::POSITIONAL_SOUND => {
                 // `FUN_00429990`: the track emitters against the listener `0x4b070c` (in `u`).
+                // The byte `0x4b0708` zeroes the *doppler* delta: `RaceFrame` copies the camera cut
+                // (`0x6fd414`) into it when setting the listener (`0x45167d`, `0x4516d2`,
+                // `0x45171e`), and nothing changes it before `CALL 0x429990` (`0x451a3d`).
+                let cut_4b0708 = self.drawing.frame_link.cut_6fd414;
                 let o = crate::frame_link::listener_in_u(self.world_listener.unwrap_or([0.0; 3]));
-                self.drawing.frame_link.sound_step(o, false);
+                self.drawing.frame_link.sound_step(o, cut_4b0708);
                 let mut requests = EmitterRequests::default();
                 crate::frame::update_samples(
                     &mut self.race.emitters_4b0774,
                     o,
-                    false,
+                    cut_4b0708,
                     &mut requests,
                 );
                 if let Some(sound) = self.sound.as_deref_mut() {

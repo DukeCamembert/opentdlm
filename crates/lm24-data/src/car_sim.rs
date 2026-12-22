@@ -435,6 +435,12 @@ pub struct CarState {
     pub tyre_worn: bool,
     /// `+0x1e9e`: flag of the transition to burst.
     pub tyre_flat_edge: bool,
+    /// `DAT_00a18b41`: the [`WORN_RADIO`] warning was already said. It is an original global that only
+    /// the player-car branch (`DAT_004bd988 == car`) of `CarDynamics` reads and writes
+    /// (`0x4741af..0x474266`; nobody else). It goes back to 0 with wear `<= 0xc8` and temperature
+    /// `< 0xe00`. It lives in the car: on the 1st step of each race the wear is 0 and the engine is
+    /// cold, and the original clears it there too.
+    pub warning_a18b41: bool,
     /// `+0x512`: the car is "far" (the physics is skipped).
     pub far: bool,
     /// `+0x550`: the detail level of the pose.
@@ -593,6 +599,7 @@ impl CarState {
             tyre_flat: false,
             tyre_worn: false,
             tyre_flat_edge: false,
+            warning_a18b41: false,
             far: false,
             lod_550: 0,
             far_timer: 0,
@@ -802,6 +809,9 @@ pub struct StepInputs {
     pub dat_6c1aa0: i32,
     /// `*(DAT_004bd988 + 0x513) != 0` (the reference car already finished the race).
     pub reference_race_done: bool,
+    /// `DAT_004bc816 != 0`: the replay is playing; the [`WORN_RADIO`]/[`FLAT_RADIO`] warnings are
+    /// silent (`0x4741a6`, `0x47424b`, `0x47428d`).
+    pub replay_4bc816: bool,
 }
 
 impl Default for StepInputs {
@@ -819,6 +829,7 @@ impl Default for StepInputs {
             is_reference: false,
             dat_6c1aa0: 0,
             reference_race_done: false,
+            replay_4bc816: false,
         }
     }
 }
@@ -927,7 +938,6 @@ pub fn step_with_integration(
     // `0x473ef6`: the engine keeps `+0x1e9c` (the "burst" of the previous step) and clears the
     // three flags to decide them again.
     let prev_flat = state.tyre_flat;
-    let prev_worn = state.tyre_worn;
     state.tyre_flat = false;
     state.tyre_worn = false;
     state.tyre_flat_edge = false;
@@ -984,6 +994,10 @@ pub fn step_with_integration(
     } else {
         0
     };
+    // `0x474166..0x4741f6`: the `0x9c` warning has the global latch `DAT_00a18b41`
+    // ([`CarState::warning_a18b41`]) and is silent in the replay (`DAT_004bc816`).
+    let may_speak = player && !inputs.replay_4bc816;
+    let temp_units = state.engine_temp >> 12;
     if wear > TYRE_FLAT_LIMIT {
         if !prev_flat {
             state.tyre_flat_edge = true;
@@ -991,25 +1005,32 @@ pub fn step_with_integration(
         state.tyre_flat = true;
     } else if wear > TYRE_WORN_LIMIT {
         state.tyre_worn = true;
-        if player && !prev_worn {
+        if may_speak && !state.warning_a18b41 {
             report.push_radio(WORN_RADIO);
+            state.warning_a18b41 = true;
         }
+    } else if player && temp_units < TEMP_WARNING {
+        state.warning_a18b41 = false;
     }
     state.tyre_wear = wear;
 
-    // -- 6. the engine temperature (`0x4741dd`)
-    let temp_units = state.engine_temp >> 12;
+    // -- 6. the engine temperature (`0x474205..0x4742a5`)
     if temp_units >= TEMP_LIMIT {
         if player && !prev_flat {
             state.tyre_flat_edge = true;
-            report.push_radio(FLAT_RADIO);
+            if !inputs.replay_4bc816 {
+                report.push_radio(FLAT_RADIO);
+            }
         }
         state.tyre_flat = true;
     } else if temp_units >= TEMP_WARNING {
         state.tyre_worn = true;
-        if state.driver == Driver::Player && !prev_worn {
+        if may_speak && !state.warning_a18b41 {
+            state.warning_a18b41 = true;
             report.push_radio(WORN_RADIO);
         }
+    } else if player && wear < TYRE_WORN_LIMIT {
+        state.warning_a18b41 = false;
     }
 
     // -- 7. stopping/retiring (`0x4742a0`) and "screen 1" (`0x474380..0x474439`)
@@ -1300,6 +1321,36 @@ mod tests {
         assert_eq!(vec_length(0x500, -0x300, 0), 1494);
         assert_eq!(vec_length(8194, 0, 0), 2048 << 2);
         assert_eq!(vec_length(3, 4, 0), 5);
+    }
+
+    /// `0x474205..0x4742a5`: the hot engine says `0x9c` once (the `DAT_00a18b41` latch), says it
+    /// again after cooling down, blown says `0x9b`, and in the replay (`DAT_004bc816`) says nothing.
+    #[test]
+    fn engine_warnings_follow_the_a18b41_latch_and_are_silent_in_the_replay() {
+        let t = trig();
+        let radios = |r: &StepReport| r.radio[..r.len_radio].to_vec();
+        let mut s = CarState::at_rest();
+        s.driver = Driver::Player;
+        let step_with = |s: &mut CarState, temp: i32, replay: bool| {
+            s.engine_temp = temp << 12;
+            let e = StepInputs { replay_4bc816: replay, ..inputs(0) };
+            step(s, &cfg(), &e, &t)
+        };
+        assert_eq!(radios(&step_with(&mut s, TEMP_WARNING, false)), vec![WORN_RADIO]);
+        assert!(s.warning_a18b41 && s.tyre_worn);
+        assert_eq!(radios(&step_with(&mut s, TEMP_WARNING, false)), Vec::<i32>::new(), "the latch");
+        step_with(&mut s, TEMP_WARNING - 1, false);
+        assert!(!s.warning_a18b41, "cooled down: the latch is released");
+        assert_eq!(radios(&step_with(&mut s, TEMP_WARNING, false)), vec![WORN_RADIO]);
+        assert_eq!(radios(&step_with(&mut s, TEMP_LIMIT, false)), vec![FLAT_RADIO]);
+        let mut s = CarState::at_rest();
+        s.driver = Driver::Player;
+        assert_eq!(radios(&step_with(&mut s, TEMP_WARNING, true)), Vec::<i32>::new());
+        assert!(!s.warning_a18b41, "in the replay the latch does not change");
+        let mut s = CarState::at_rest();
+        s.driver = Driver::Player;
+        assert_eq!(radios(&step_with(&mut s, TEMP_LIMIT, true)), Vec::<i32>::new());
+        assert!(s.tyre_flat && s.tyre_flat_edge);
     }
 
     fn trig() -> CosFile {

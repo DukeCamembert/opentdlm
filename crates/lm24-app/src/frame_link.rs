@@ -675,13 +675,14 @@ impl FrameBinding {
         }
     }
 
-    /// The positional sound (`FUN_00429990`) over `self.samples`; `listener` in `u` (`0x4b070c`).
-    pub fn sound_step(&mut self, listener: [i32; 3], listener_moved: bool) {
+    /// The positional sound (`FUN_00429990`) over `self.samples`; `listener` in `u` (`0x4b070c`);
+    /// `cut_4b0708` is the camera cut copied into `0x4b0708`.
+    pub fn sound_step(&mut self, listener: [i32; 3], cut_4b0708: bool) {
         self.mark(Piece::PositionalSound);
         update_samples(
             &mut self.samples,
             listener,
-            listener_moved,
+            cut_4b0708,
             &mut self.record,
         );
     }
@@ -765,7 +766,8 @@ impl FrameBinding {
         let _swapped_weather = self.weather_step(clock.hour);
         let camera = race.map(|c| self.camera_step(c));
         let listener = camera.map_or([0; 3], |c| listener_in_u(c.world));
-        self.sound_step(listener, false);
+        // `0x4b0708` is the camera cut (`0x45167d`).
+        self.sound_step(listener, self.cut_6fd414);
         if self.debug {
             self.debug_step(&clock, camera.as_ref(), 320);
         }

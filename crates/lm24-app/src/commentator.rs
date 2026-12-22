@@ -451,6 +451,10 @@ pub fn race_commentary(
         };
         play(with, scene, in_row, id, "fuel");
     }
+    // The `CarDynamics` warnings (`0x9c` worn tyres or hot engine, `0x9b` blown engine).
+    for id in std::mem::take(&mut c.player.car_dynamics_lines) {
+        play(with, scene, in_row, id, "dynamics");
+    }
     // `CarGateHit` when opening the pit menu (`0x9d`/`0x9f`, not in Practice).
     for id in std::mem::take(&mut c.player.car_gate_hit_lines) {
         play(with, scene, in_row, id, "pit");

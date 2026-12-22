@@ -315,6 +315,9 @@ pub struct RaceState {
     /// The lines that `CarGateHit` asks for when opening the pit menu (`0x9d`/`0x9f`,
     /// `0x47cc4f..0x47cc6e`).
     pub car_gate_hit_lines: Vec<u32>,
+    /// The player's `CarDynamics` warnings (`0x9c` worn tyres or hot engine, `0x9b` blown engine;
+    /// `0x4741b8`, `0x47425f`, `0x474297`), played by the commentator.
+    pub car_dynamics_lines: Vec<u32>,
     /// The constants of the `.car` (`20ec..2100`) and `wheel+0x134` that the heights per wheel read
     /// ([`WheelGeometry`]).
     pub wheel_geometry: Option<WheelGeometry>,
@@ -972,6 +975,7 @@ impl RaceState {
             notice_without_fuel: false,
             player_drive_lines: Vec::new(),
             car_gate_hit_lines: Vec::new(),
+            car_dynamics_lines: Vec::new(),
             wheel_geometry: None,
             measure_probes: None,
             use_probes_measures: lm24_engine::car::USE_B_Y_MEASURED || measure_probes_request(),
@@ -1666,6 +1670,7 @@ impl RaceState {
         self.little_notice_fuel = false;
         self.notice_without_fuel = false;
         self.player_drive_lines.clear();
+        self.car_dynamics_lines.clear();
         self.last = None;
         self.step_events.clear();
         self.sound_of_rotate = Default::default();
@@ -2579,11 +2584,14 @@ impl RaceState {
         inputs.is_reference = true;
         inputs.dat_6c1aa0 = self.dat_6c1aa0;
         inputs.reference_race_done = self.car.race_done;
+        inputs.replay_4bc816 = self.dat_4bc816;
         if self.collision_options.new_regime {
             (inputs.throttle, inputs.brake) = (self.car_24f8, self.car_2500);
         }
         let report =
             sim::step_only_dynamics_with(&mut self.car, &self.cfg, &inputs, &self.trig, integrate);
+        let d = &report.dynamics;
+        self.car_dynamics_lines.extend(d.radio[..d.len_radio].iter().map(|&id| id as u32));
         self.car.steer = previous_steer;
         self.car.gear = previous_gear;
         AfterDynamics {

@@ -15,6 +15,19 @@ the release notes. The same history is on the [wiki](https://github.com/DukeCame
   headlights on the track are still drawn at 30 per second. Set it to Off to get the original's
   one frame per step.
 
+### Fixes
+
+- **Pit menu.** With the pit menu open, the race HUD (speedometer, panels, boxes, clock) is no
+  longer drawn under it, as in the original. The notices and the SAVE GAME warning stay.
+- **Radio warnings.** The worn tyres / hot engine and blown engine warnings now reach the
+  commentator. As in the original, each warning is said once until the car recovers, and none is
+  said during a replay. The Arcade time-out line is also silent in replays.
+- **AI driving the player's car.** When the AI drives the player's car into the pits, it now takes
+  the same pit-stop decision as the opponents.
+- **Sound.** On a camera cut the track sounds no longer get a Doppler jump.
+- **Test Car telemetry.** As in the original, the telemetry is not cleared between test races:
+  each race records over what the previous one left.
+
 ## v0.1.3 (2026-12-21)
 
 ### Improvements over the original

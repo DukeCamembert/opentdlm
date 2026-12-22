@@ -3,7 +3,7 @@
 What changed in each release. The release workflow copies the section of the release's tag into
 the release notes. The same history is on the [wiki](https://github.com/DukeCamembert/opentdlm/wiki/Version-history).
 
-## v0.1.4 (unreleased)
+## v0.1.4 (2026-12-22)
 
 ### Improvements over the original
 

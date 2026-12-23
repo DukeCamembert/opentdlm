@@ -2364,6 +2364,13 @@ pub enum RaceOrigin {
     /// *Race* of 25 / *Select* of 26 (`FUN_1001f570`): Challenge (type 2) or Time Attack (type 1),
     /// with a grid of 8 and the cup race.
     Cup(CupData),
+    /// The **4 car codes** of screen **45** (`Toyota1999`/`1999Audi`/`19BMW99`/`Deboracing`,
+    /// `FUN_10040750`): a type **0** race at Le Mans with only the code's car
+    /// ([`crate::car_codes::TestBlock`]). It is the only path to cars 20/80/81/73.
+    CarCode {
+        /// `+0x20e04` = `+0x20c84` = `+0x20d44` (`0x14`, `0x50`, `0x51` or `0x49`).
+        car: u32,
+    },
     /// *Race* of screen 16 (`FUN_100537f0` case 1 → `FUN_10024160`): type 5, track 7.
     LeMans {
         /// `+0x20e44`: the duration in ticks of 1/30 s ([`DURATIONS_LE_MANS`]).
@@ -2742,6 +2749,9 @@ pub struct Game {
     /// The `+0x20c44` with which `FUN_10024cf0` returns (types 5/11: [`Game::sky_is_24h_rain`];
     /// 9/3/10/4: [`n9_10_sky_index`]; cups, 1/2: that of the gate). `None` = not computed.
     pub frontend_exit_sky: Option<u32>,
+    /// The race was opened by a car code ([`RaceOrigin::CarCode`]): the branch writes
+    /// `+0x20e64 = 1` (the tyres) without being the *Test Car* (`+0x20c78 = 0`).
+    pub code_race: bool,
 }
 
 /// `FUN_10026450` (end of `frontend_init`, `0x10019e46..0x10019e5a`, with `rand() % 100`): walks
@@ -2951,7 +2961,7 @@ impl Game {
         if fixed {
             (r.fuel, r.downforce, r.direction) = (0.5, 1, 1);
         }
-        if test_car {
+        if test_car || (self.session_kind == 0 && self.code_race) {
             r.tires = 1;
         }
         let by_rain = !matches!(self.session_kind, 4 | 5 | 10 | 11)
@@ -3000,6 +3010,7 @@ impl Default for Game {
             targets_20a0c: START_TARGETS,
             mode_le_mans_1024de40: 0,
             frontend_exit_sky: None,
+            code_race: false,
         }
     }
 }
@@ -3108,6 +3119,7 @@ impl Game {
         // The sky of a previous `frontend_exit` does not apply to this race. `+0x20e60` stays: it
         // is shared memory.
         self.frontend_exit_sky = None;
+        self.code_race = matches!(origin, RaceOrigin::CarCode { .. });
         match origin {
             RaceOrigin::SelectTrack => {
                 // `FUN_1003cd40`: the fields in the order it writes them.
@@ -3195,6 +3207,33 @@ impl Game {
                 let ticks = ticks.max(1);
                 self.write_24h_track(ticks);
                 self.duration = RaceDuration::Minutes(ticks / (30 * 60));
+            }
+            RaceOrigin::CarCode { car } => {
+                // `FUN_10040750` (`0x100410c3..0x100411eb`, the `Deboracing` branch; the other 3 are
+                // the same): `FUN_1001c720` (keeps the tuning: [`Game::race_tuning`]) and the 22
+                // fields. It does not write `+0x20e44` nor the duration: they keep their values.
+                let b = crate::car_codes::TestBlock::from_car(car);
+                self.player_car = b.e20e04;
+                self.grid.car_number = b.e20c80;
+                self.grid.cars[0] = b.e20c84;
+                self.grid.start_order[0] = b.e20d44;
+                self.day_hour = b.e20e50;
+                self.fields.e58 = b.e20e58;
+                self.fields.e54 = b.e20e54;
+                self.fields.c78 = b.e20c78;
+                self.fields.c44 = b.e20c44;
+                self.track_number = b.e20c7c;
+                self.weather = b.e20e4c;
+                self.one_player = OnePlayer {
+                    e78: b.e20e78,
+                    e6c: b.e20e6c,
+                    e68: b.e20e68,
+                };
+                self.mode_le_mans = b.e20e5c;
+                self.players = b.e20c74;
+                // `[+0x20e0c, +0x20e18, +0x20e14, +0x20e10]`.
+                self.factors = [b.e20e0c, b.e20e18, b.e20e14, b.e20e10];
+                self.session_kind = b.e209d8;
             }
             RaceOrigin::Cup(d) => self.open_cup_race(d),
             RaceOrigin::ResumeLeMans => {
@@ -6064,7 +6103,8 @@ pub struct Menus {
     /// `speedo3`/`speedo2`: `player + 0x20e40` (0 = none; only the codes write it), see
     /// [`crate::car_codes`].
     pub code_speedo: u8,
-    /// The block of 22 fields of the last car code (`Toyota1999`…).
+    /// The block of 22 fields of the last car code (`Toyota1999`…); the code opens the race at
+    /// once ([`RaceOrigin::CarCode`]).
     pub test_block: Option<crate::car_codes::TestBlock>,
     /// The index (in [`NAME_CODES`]) of the code waiting for the end of the 1 s flash
     /// (`FUN_10040750`: `_DAT_101e2d0c > 1.0`); `None` = none.
@@ -7218,14 +7258,21 @@ impl Menus {
     /// Opens the race gate from `origin` (writes the fields and then `+0x1c = 3`).
     pub fn open_door(&mut self, origin: RaceOrigin, p: &mut Vec<Request>) {
         self.game.open_race(origin);
-        if matches!(origin, RaceOrigin::SelectTrack) && self.game.session_kind == 0 {
-            // The end of `FUN_1003cd40` puts the *Time* line back in `+0x20e58`, and
-            // `frontend_exit` draws the sky index (`FUN_10024860`).
+        if matches!(origin, RaceOrigin::SelectTrack) {
+            // The end of `FUN_1003cd40` puts the *Time* line back in `+0x20e58` (the `= 0` of
+            // Enter does not stay).
             self.game.fields.e58 = self.hour_index;
+        }
+        if self.game.session_kind == 0 {
+            // `frontend_exit` → `FUN_10024cf0` → `FUN_10024860` draws the sky index in **every**
+            // type 0 session: *Select Track*, the car codes (*Time* line 0, *Midnight*, with the
+            // hour at 14:00) and the *Test Car* of screens 14/17 (*Time* line 2, *Midday*, weather
+            // 0: the table at indices `0x13..0x16`, skies 1..4; the gate's `+0x20c44 = 1` does not
+            // stay).
+            let e58 = self.game.fields.e58;
             let (weather, track) = (self.game.weather, self.game.track_number);
             let prng = &mut self.game.attract_prng;
-            self.game.fields.c44 =
-                practice_sky_index(weather, self.hour_index, track, || prng.rand() as i32);
+            self.game.fields.c44 = practice_sky_index(weather, e58, track, || prng.rand() as i32);
         }
         p.push(Request::Sound(SOUND_CHANGE_FROM_SCREEN));
         p.push(Request::OpenRace);
@@ -8689,6 +8736,8 @@ impl Menus {
         }
         if let Some(b) = crate::car_codes::TestBlock::from_code(NAME_CODES[code]) {
             self.test_block = Some(b);
+            // The branch ends with `+0x1c = 3` (`0x100411eb`): the test race opens at once.
+            self.open_door(RaceOrigin::CarCode { car: b.e20e04 }, &mut p);
         }
         match code {
             6 | 10 => p.extend(self.go_to(EMAIL_LIST)),
@@ -15953,6 +16002,42 @@ mod tests {
         assert_eq!(m.screen, DRIVER_HISTORY);
     }
 
+    #[test]
+    fn the_4_car_codes_open_the_test_race_at_le_mans() {
+        for (code, car) in [
+            ("Toyota1999", 0x14),
+            ("1999Audi", 0x50),
+            ("19BMW99", 0x51),
+            ("Deboracing", 0x49),
+        ] {
+            let mut m = menus();
+            m.game.fields.e44 = 77;
+            write_in_45(&mut m, code);
+            // During the second of the flash the gate is still closed.
+            assert!(!m.advance_code(0.5).contains(&Request::OpenRace), "{code}");
+            let p = m.advance_code(0.6);
+            assert!(p.contains(&Request::OpenRace), "{code}: +0x1c = 3");
+            let j = &m.game;
+            assert_eq!(j.state, Door::Race, "{code}");
+            assert_eq!(j.player_car, car, "{code}");
+            assert_eq!(j.grid.car_number, 1);
+            assert_eq!((j.grid.cars[0], j.grid.start_order[0]), (car, car));
+            assert_eq!((j.session_kind, j.track_number, j.weather), (0, 7, 0));
+            assert_eq!((j.day_hour, j.fields.e58, j.fields.e54, j.fields.c78), (0xc4e0, 0, 0, 0));
+            assert_eq!((j.players, j.mode_le_mans), (0, 0));
+            assert_eq!(j.factors, [0.5; 4]);
+            assert_eq!(j.one_player, OnePlayer { e78: 1, e6c: 1, e68: 0.5 });
+            // The branch does not write `+0x20e44`.
+            assert_eq!(j.fields.e44, 77, "{code}");
+            // `FUN_10024860` with weather 0 and *Time* line 0 (*Midnight*): `0x13` or `0x14`.
+            assert!(matches!(j.fields.c44, 0x13 | 0x14), "{code}: sky {:#x}", j.fields.c44);
+            // `+0x20e64 = 1`, fuel 0.5, downforce and direction 1.
+            let a = j.race_tuning();
+            assert_eq!((a.fuel, a.downforce, a.direction), (0.5, 1, 1));
+            assert_eq!(a.tires, rain_tires(1, j.rain_20e60), "{code}");
+        }
+    }
+
     fn write_in_45(m: &mut Menus, text: &str) {
         m.go_to(DRIVER_HISTORY);
         m.execute(Action::ChangeName, &mut Vec::new());
@@ -17258,5 +17343,22 @@ mod sky_index_tests {
         m.open_door(RaceOrigin::SelectTrack, &mut p);
         assert_eq!(m.game.fields.e58, 2);
         assert!((1..=4).contains(&m.game.fields.c44), "{}", m.game.fields.c44);
+    }
+
+    /// The *Test Car* (screens 14/17) is type 0: `frontend_exit` draws the sky too (weather 0,
+    /// *Time* line 2 → `{1, 2, 3, 4}`), over the gate's `+0x20c44 = 1`.
+    #[test]
+    fn the_test_car_draws_the_practice_sky_too() {
+        for track in [4, 7] {
+            let mut m = Menus::default();
+            let mut p = Vec::new();
+            m.game.attract_prng.srand(3);
+            m.open_door(
+                RaceOrigin::CarSetup { track, region: 0, endurance_eb30: 0 },
+                &mut p,
+            );
+            assert_eq!((m.game.session_kind, m.game.fields.e58), (0, 2));
+            assert!((1..=4).contains(&m.game.fields.c44), "{}", m.game.fields.c44);
+        }
     }
 }

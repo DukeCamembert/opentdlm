@@ -5,7 +5,9 @@
 //!   ([`apply_easy`]).
 //! - `speedo2`/`speedo3`: the only writers of `+0x20e40` ([`code_speedo`]).
 //! - 4 car codes (`Toyota1999` 0x14, `1999Audi` 0x50, `19BMW99` 0x51, `Deboracing` 0x49) with a
-//!   common block of 22 fields ([`TestBlock`]).
+//!   common block of 22 fields ([`TestBlock`]). The branch ends with `+0x209d8 = 0` and
+//!   `+0x1c = 3` (`0x100411e0`/`0x100411eb`, the race gate): it is the original's only path to
+//!   cars 20/80/81/73. In the rewrite: `RaceOrigin::CarCode` (`frontend.rs`).
 
 /// `+0x20e40` by code: `speedo2` (`0x10095bc0`) = 1 (written at `0x100414d5`), `speedo3`
 /// (`0x10095bb4`) = 2 (`0x10041503`).
@@ -60,8 +62,12 @@ pub struct TestBlock {
 impl TestBlock {
     /// The block of a car; `None` if it is not one of the 4 codes.
     pub fn from_code(code: &str) -> Option<Self> {
-        let c = u32::from(code_car(code)?);
-        Some(Self {
+        Some(Self::from_car(u32::from(code_car(code)?)))
+    }
+
+    /// The block the 4 branches write for car `c` (`0x100410c3..0x100411eb` in `Deboracing`).
+    pub fn from_car(c: u32) -> Self {
+        Self {
             e20c80: 1,
             e20c84: c,
             e20d44: c,
@@ -85,7 +91,7 @@ impl TestBlock {
             e20e10: 0.5,
             e209d8: 0,
             e1c: 3,
-        })
+        }
     }
 }
 

@@ -3,6 +3,10 @@
 //! Three lines, 50 pixels apart, that scroll behind a 32-pixel window at the top of the screen
 //! (`FUN_0044ffb0(0, 0, w, 32.0, 512.0)`): the car in front (`y = 4a92c0 + 10`), the player (`+
 //! 0x3c`) and the car behind (`+ 0x6e`).
+//!
+//! The original has no frame limiter, so the ribbon moved faster the more frames the machine drew.
+//! Here it moves once per `RaceFrame` (30 per second), like the 24 Hours overlay bars: an
+//! improvement over the original.
 
 use crate::race_hud::{Align, HudController, HudFont, HUD_WHITE};
 use crate::overlay_24h::OverlayCar;
@@ -54,6 +58,9 @@ pub struct RibbonInput<'a> {
     /// `DAT_006eabd0`: the driver name.
     pub name_6eabd0: &'a str,
     pub language: u8,
+    /// How many new `RaceFrame`s since the last ribbon: `FUN_0041cba0` runs once per each (0 = the
+    /// ribbon stays where it was).
+    pub steps: u32,
 }
 
 /// `FUN_0041cba0`: the ribbon movement (not while paused).
@@ -117,7 +124,9 @@ pub fn ribbon(s: &mut RibbonState, e: &RibbonInput) -> Vec<HudController> {
     let place = |q: i64| usize::try_from(q).ok().and_then(|q| e.table_4bd998.get(q).copied().flatten());
     let front = if p < 2 { None } else { place(i64::from(p) - 1) };
     let behind = if (p as i64) < e.n_6c235c as i64 { place(i64::from(p) + 1) } else { None };
-    move_(s, front.is_some(), behind.is_some(), e.pause_706255);
+    for _ in 0..e.steps {
+        move_(s, front.is_some(), behind.is_some(), e.pause_706255);
+    }
     let language = |t: &str| crate::pause_menu::language_section(t, e.language).replace('#', "");
     let text = |x, y, text: String, font, alignment, color| HudController::Text {
         x,
@@ -211,6 +220,7 @@ mod tests {
             cx: 320,
             name_6eabd0: "DUKE",
             language: 0,
+            steps: 1,
         };
         let mut s = RibbonState::default();
         let v = ribbon(&mut s, &e);
@@ -235,5 +245,11 @@ mod tests {
             ]
         );
         assert!(v.contains(&HudController::Icon { nn: 8, x: 320 - 0x6e, y: -0x32 }));
+        let wait = s.wait_9368;
+        // No new `RaceFrame` (more frames than steps): the ribbon does not move.
+        ribbon(&mut s, &RibbonInput { steps: 0, ..e });
+        assert_eq!(s.wait_9368, wait);
+        ribbon(&mut s, &RibbonInput { steps: 3, ..e });
+        assert_eq!(s.wait_9368, wait - 3);
     }
 }

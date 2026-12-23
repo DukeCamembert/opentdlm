@@ -187,6 +187,9 @@ pub fn swap_the_hud(
     }
 }
 
+/// The `ZIndex` of the top strip: below that of any HUD command (`index − total`).
+const TOP_STRIP_Z: i32 = -(1 << 20);
+
 thread_local! {
     /// The root of this frame (see [`piece`]); set at the start of [`draw_race_hud`].
     static HUD_ROOT: std::cell::Cell<Option<Entity>> = const { std::cell::Cell::new(None) };
@@ -318,6 +321,8 @@ pub struct HudState {
     season_40ce60: u32,
     /// The strip of the Challenge (`DAT_004a92c0`, `4a92ac`, `4a9368`, `4a9378`).
     ribbon: crate::challenge_ribbon::RibbonState,
+    /// The `0x6fd860` of the last ribbon: it moves once per `RaceFrame`, not per Bevy cycle.
+    last_frame_of_ribbon: i64,
     /// The credits of the demonstration (`4a92c4`/`4a92a8`/`4a92a4`); `None` until type 8 starts.
     credits: Option<crate::attract_credits::CreditsState>,
     /// The texts of the credits of `lemans.exe` (read once; `Some(None)` = no installation).
@@ -1888,9 +1893,14 @@ pub fn draw_race_hud(
         && !attract
         && !only_opening
     {
+        // The strip is the first thing of each branch (in the Challenge `0x407f3a`, before the
+        // position, the panels and the ribbon `0x4080d4`): it stays below everything. The commands
+        // get a negative `ZIndex` by index (see the commands loop); without this, the strip sat at
+        // 0, over the panels, the icons and the ribbon.
         for l in top_strip(canvas.w) {
             commands.spawn((
                 piece(),
+                ZIndex(TOP_STRIP_Z),
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(0.0),
@@ -2376,6 +2386,15 @@ pub fn draw_race_hud(
         cmds = v;
         let cars = cars_24h.as_deref().unwrap_or_default();
         let name = frontend.as_deref().map_or_else(String::new, |f| f.0.menus.player_name.clone());
+        // Once per `RaceFrame` (improvement: it swapped too fast at high frame rates).
+        let now = drawing.as_deref().map_or(0, |d| d.frame);
+        let steps = match now - state.last_frame_of_ribbon {
+            0 => 0,
+            d if d > 0 => d.min(1000) as u32,
+            // A restart sets `0x6fd860` to 0.
+            _ => 1,
+        };
+        state.last_frame_of_ribbon = now;
         cmds.extend(crate::challenge_ribbon::ribbon(
             &mut state.ribbon,
             &crate::challenge_ribbon::RibbonInput {
@@ -2387,6 +2406,7 @@ pub fn draw_race_hud(
                 cx: canvas.cx,
                 name_6eabd0: &name,
                 language,
+                steps,
             },
         ));
     }

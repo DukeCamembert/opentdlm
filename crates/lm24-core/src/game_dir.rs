@@ -170,7 +170,7 @@ pub struct Track {
 /// Lists the installed tracks (`Data\trackNN\trackNN.trk`), ordered by number.
 ///
 /// A missing folder is not an error: the list is empty. The debug tools build their track list
-/// from this (the `K`/`J` keys of the viewer).
+/// from this (the track list in the viewer's panel).
 pub fn tracks(root: &Path) -> Vec<Track> {
     let data = data_dir(root);
     let mut out = Vec::new();

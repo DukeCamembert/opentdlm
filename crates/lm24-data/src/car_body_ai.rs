@@ -1132,6 +1132,9 @@ pub struct EffectsAi<'a> {
     pub rain_706268: bool,
     /// `RandModulo(n)` (`0x452e20`, state `DAT_006f239c`).
     pub rand_module: &'a dyn Fn(i32) -> i32,
+    /// Who spawns each particle right after its point (the `Spawn*` inside the body, from the same
+    /// `RandModulo`); `None` only returns the events.
+    pub spawn: Option<crate::car_body_effects::Spawn<'a>>,
 }
 
 /// The tables and functions the step reads from outside.
@@ -1168,7 +1171,7 @@ pub fn body_step_ai(
         // With the matrix (`car+0xa4`) and the position (`car+0x18/1c/20`) at this point.
         if let Some(fx) = &x.effects {
             let wheel = |r: WheelAi| [r.r20, r.r24, r.r28];
-            events = crate::car_body_effects::body_ai_effects(
+            events = crate::car_body_effects::body_ai_effects_with(
                 &crate::car_body_effects::EffectInput {
                     f1e9c: fx.f1e9c,
                     f1e9d: fx.f1e9d,
@@ -1188,6 +1191,7 @@ pub fn body_step_ai(
                 },
                 fx.rain_706268,
                 |n| (fx.rand_module)(n),
+                fx.spawn,
             );
         }
         forces_and_binary(c, &mut l, &e.wheels);

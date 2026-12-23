@@ -1239,7 +1239,9 @@ pub fn code_fog(code: i32) -> Option<([u8; 3], f32)> {
 
 /// `0x6fd856 != 0`.
 pub fn has_fog(f: &FrameBinding) -> bool {
-    if f.cfg.scale == 0 {
+    if crate::program_weather::not_written(f) {
+        f.previous_weather.v6fd856
+    } else if f.cfg.scale == 0 {
         f.code_co.and_then(code_fog).is_some()
     } else {
         f.weather.conditions.get(f.weather.current).is_some_and(|c| c.fog)
@@ -1248,7 +1250,7 @@ pub fn has_fog(f: &FrameBinding) -> bool {
 
 /// `0x6eae00 == 3` (the sound of the rain). With the weather list `0x6eae00` does not change.
 pub fn has_storm(f: &FrameBinding) -> bool {
-    if f.cfg.scale != 0 {
+    if f.cfg.scale != 0 || crate::program_weather::not_written(f) {
         return f.cfg.weather_6eae00 == 3;
     }
     f.code_co.and_then(code_weather).is_some_and(|c| c.v6eae00 == 3)
@@ -1257,6 +1259,10 @@ pub fn has_storm(f: &FrameBinding) -> bool {
 /// The fog of the frame (`SetFogColour`/`SetFogDistance`). With the weather list the colour follows
 /// the day.
 pub fn frame_fog(f: &FrameBinding, factor: f32) -> Option<([u8; 3], f32)> {
+    if crate::program_weather::not_written(f) {
+        let a = &f.previous_weather;
+        return a.v6fd856.then_some(a.fog);
+    }
     if f.cfg.scale == 0 {
         return f.code_co.and_then(code_fog);
     }
@@ -1424,10 +1430,21 @@ pub fn frame_inputs(f: &FrameBinding) -> HeadlightInputs {
         frame_fog(f, 1.0).map(|n| n.1),
     );
     if f.cfg.scale == 0 {
-        // `0x6eae08 == 0`: `FUN_00465710(code)`, `code` = index of the `.coN`.
+        // `0x6eae08 == 0`: `FUN_00465710(code)`, `code` = index of the `.coN`. With class 3
+        // `0x706260` is not written; outside `1..=0x21` neither is `0x706268`: the previous race's
+        // values stay (`crate::program_weather`), and `0x706260` follows the frontend's `0x6eae14`
+        // when it is 0..2.
+        let a = &f.previous_weather;
         if let Some(c) = f.code_co.and_then(code_weather) {
             e.v706268 = c.v706268;
-            e.v706260 = c.v706260().unwrap_or(0);
+            e.v706260 = c.v706260().unwrap_or(a.v706260);
+        } else if crate::program_weather::not_written(f) {
+            e.v706268 = a.v706268;
+            e.v706260 = f
+                .cfg
+                .rain_6eae14
+                .and_then(|e14| crate::program_weather::density_from_6eae14(i32::from(e14)))
+                .unwrap_or(a.v706260);
         }
         // `FUN_0040d420`/`FUN_00402420`: with `0x6eabf8 != 0` the headlights follow `0x6c9f84`.
         e.v6eabf8 = f.code_co.unwrap_or(0);

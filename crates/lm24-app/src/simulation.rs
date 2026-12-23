@@ -369,6 +369,10 @@ pub struct RaceState {
     pub dynamics_box: Option<BoxObservationDynamics>,
     /// Effects (smoke/spray) asked for by the last body step; only gathered here.
     pub step_events: Vec<lm24_data::car_body_effects::Event>,
+    /// The spawner of the player's list, lent by the race around the body
+    /// (`Race::with_spawner_in_player`): with it the body lights each particle right after its
+    /// point, like the original's `Spawn*`, and the events do not go to [`Self::step_events`].
+    pub spawner: Option<crate::race::Spawner>,
     /// `DAT_006c9560/6564` (rolling sound); kept between steps.
     pub sound_of_rotate: lm24_data::car_body_effects::StateSoundOfRotate,
     /// Id for `g_dwComPlay` asked for by the last step (`0x90/0x91/0x92`).
@@ -996,6 +1000,7 @@ impl RaceState {
             player_body: None,
             dynamics_box: None,
             step_events: Vec::new(),
+            spawner: None,
             sound_of_rotate: Default::default(),
             sound_of_rotate_request: None,
             car_25a4: 0,
@@ -1906,6 +1911,16 @@ impl RaceState {
             rng.set(g);
             v
         };
+        // The `Spawn*` of each particle right after its point, from the same `RandModulo` (P3).
+        let spawner = std::cell::RefCell::new(self.spawner.take());
+        let spawn = |ev: lm24_data::car_body_effects::Event, vel: i32| {
+            if let Some(a) = spawner.borrow_mut().as_mut() {
+                let mut g = rng.get();
+                a.spawn(ev, vel, &mut g);
+                rng.set(g);
+            }
+        };
+        let with_spawner = spawner.borrow().is_some();
         // `RandBelow(0xc)` (0x441115): peeks at the next value of the generator; the advance is
         // only stored if the draw was used.
         let (rand_12, rng_6f23a0_after) = {
@@ -1972,9 +1987,13 @@ impl RaceState {
             dat_4bc816_zero: !self.dat_4bc816,
             sound_of_rotate: self.sound_of_rotate,
             rand_module: &rand_module,
+            spawn: with_spawner
+                .then_some(&spawn as &dyn Fn(lm24_data::car_body_effects::Event, i32)),
         };
         let this_step = lm24_data::car_body_step::body_step_player(&ep);
+        drop(ep);
         self.rng_6f239c = rng.get();
+        self.spawner = spawner.into_inner();
         if this_step.limiter.drawn {
             self.rng_6f23a0 = rng_6f23a0_after;
         }
@@ -2168,7 +2187,10 @@ impl RaceState {
         if !output.executed {
             return;
         }
-        self.step_events.extend(output.events.iter().copied());
+        // With the spawner the body already lit them.
+        if self.spawner.is_none() {
+            self.step_events.extend(output.events.iter().copied());
+        }
         self.sound_of_rotate = output.sound_of_rotate;
         self.sound_of_rotate_request = output.sound_of_rotate_request;
     }
@@ -2238,7 +2260,7 @@ impl RaceState {
 
     /// The `car+0x262c` of the previous step: that of the body when it ran, otherwise the stored
     /// one.
-    fn previous_step_car_262c(&self) -> i32 {
+    pub(crate) fn previous_step_car_262c(&self) -> i32 {
         self.step_body
             .as_ref()
             .filter(|p| p.executed)

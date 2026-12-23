@@ -56,8 +56,15 @@ pub fn panels(
     mut images: ResMut<Images>,
     mut hidden: ResMut<HiddenMenus>,
     mut orbit: ResMut<crate::camera::Orbit>,
+    camera: Query<&Transform, lm24_render_bevy::MainCamera>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
+    // The camera position, as `x,y,z` (to place objects on the track).
+    let position = camera
+        .single()
+        .ok()
+        .map(|t| t.translation)
+        .map(|p| format!("{:.2},{:.2},{:.2}", p.x, p.y, p.z));
     if hidden.0 && !images.open {
         *area = FreeArea::default();
         return Ok(());
@@ -88,6 +95,11 @@ pub fn panels(
                          Space / Ctrl = up / down · Shift = faster · R = reset the view · \
                          H = hide / show the menus",
                     );
+                    if let Some(p) = &position {
+                        ui.label(RichText::new("Position:").color(ACCENT));
+                        // Selectable, to copy it.
+                        ui.add(egui::Label::new(p.as_str()).selectable(true));
+                    }
                 }
             });
         })

@@ -804,6 +804,29 @@ impl FrameEffects for AppEffects<'_> {
                 // The `DAT_004bc828` of this frame: it already went up in the simulation step.
                 let c828 = c.collision_step;
                 c.marks.generate_cars(&e, c828);
+                // `FUN_0047a3f0` → `FUN_00482150`, right after: the rain trail of each wheel.
+                let camera = self.camera_car();
+                let c = &mut *self.race;
+                let e = crate::rain_trail::race_inputs(c, camera);
+                let regions = c.path.node_track.as_ref().map_or(&[][..], |p| p.regions.as_slice());
+                let trail = &mut c.rain_trail;
+                let written = crate::rain_trail::with_program_wheels(|wheels| {
+                    trail.generate(&e, c828, wheels, |pos_u| {
+                        crate::car_light::region_bits(regions, pos_u)
+                    })
+                });
+                // `FUN_00482150` also writes `car+0x21c4` of the cars that enter.
+                for (i, outside) in written {
+                    match c.table_car(i) {
+                        Some(0) => c.player.car_21c4 = outside,
+                        Some(n) => {
+                            if let Some(a) = c.ai.get_mut(n - 1) {
+                                a.c_21c4 = outside;
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 // `0x47a50a`: o `FUN_0047dc70`.
                 self.request_car_sound();
             }
@@ -1000,6 +1023,16 @@ impl FrameEffects for AppEffects<'_> {
         }
         // `FUN_00413c10`: the life of the tyre marks goes down by 1 per drawing (not in pause).
         self.race.marks.age(pause);
+        // The weather globals of this frame stay for the next race (P2).
+        crate::program_weather::keep(crate::program_weather::written_weather(
+            &self.drawing.frame_link,
+        ));
+        // `[0x6fd7d0]` = `FUN_00414380`, only with rain (`0x706268 ≠ 0`): the rain trail on the ground.
+        let rain = self.drawing.link.rain.is_some();
+        let level = self.race.player.dat_6c1ab0;
+        self.race
+            .rain_trail
+            .draw(rain, level, cam.pos.map(|v| v >> 6), pause);
         // The severity (`dat_6c1ab0`) follows the real weather of the race. There is a single
         // `0x6eae14`.
         let (class, rain) =
@@ -1334,10 +1367,14 @@ impl AppEffects<'_> {
             })
             .collect();
         // `DAT_004bc634` and its `+0x26e4` (`FUN_0047d270`): with the cut (`DAT_006fd414`) the
-        // camera car outside camera 3 gets `p2 = 0`. In the replay it is the one the camera follows.
+        // camera car outside camera 3 gets `p2 = 0`. In the replay it is the one the camera follows:
+        // for an opponent, the `+0x26e4` is its own ([`crate::race::CarAi::view_26e4`]).
         let camera_slot = Some(camera_car);
         let cut = self.drawing.frame_link.cut_6fd414;
-        let camera_outside_3 = self.camera_kind_26e4 != 3;
+        let camera_outside_3 = match camera_car {
+            0 => self.camera_kind_26e4 != 3,
+            k => self.race.ai.get(k - 1).is_none_or(|c| c.view_26e4 != 3),
+        };
         let requests: Vec<(usize, i32, i32)> = crate::sound::sound_four(&dist)
             .into_iter()
             .filter_map(|t| {

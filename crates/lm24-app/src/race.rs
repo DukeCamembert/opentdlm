@@ -819,6 +819,13 @@ pub struct CarAi {
     /// The state of this car's collision with the track (the same type as the player's):
     /// `FUN_00483600` → `FUN_00474f60`.
     pub collision: crate::track_collision::CollisionStateWithTrack,
+    /// This car's `+0x26e4`: `FUN_00421470` (the grid setup, the restart and the repositioner)
+    /// puts `DAT_006eae38` (2 only with `0x6c9530 == 1`, which never happens). The other writers
+    /// only touch the player's car (`PlayerDrive`, `Cars_InitReplays` `0x42bb12`/`0x42bcb0`,
+    /// `FUN_00406f00` `0x407063`) or the camera's car when Arcade time runs out
+    /// (`RaceSimulateCars` `0x47b03c`, with a player): an opponent keeps the setup's value.
+    /// `FUN_0047d270` reads it when the replay camera follows this car.
+    pub view_26e4: u8,
 }
 
 impl CarAi {
@@ -877,6 +884,7 @@ impl CarAi {
             // The player's track collision keeps running with the player's state
             // (`player_body_by_ai`).
             collision: Default::default(),
+            view_26e4: j.view_26e4,
         }
     }
 }
@@ -1185,6 +1193,9 @@ pub struct Race {
     pub smoke: RaceSmoke,
     /// The tyre marks (`FUN_00482ed0`/`FUN_004829b0`/`FUN_00413c10`).
     pub marks: crate::tire_marks::TireMarks,
+    /// **The rain trail on the ground** (the ring `0xa13740`: `FUN_00482150`/`Physics_AddSpray`/
+    /// `FUN_00414380`).
+    pub rain_trail: crate::rain_trail::RainTrail,
     /// The session state of the end block and screen 1 (`6ea98c`, `6c1aa0`, frozen, requested
     /// pauses…).
     pub session: crate::step_session::StepSession,
@@ -1454,6 +1465,8 @@ impl Race {
                     body_box: ai_box,
                     ..Default::default()
                 },
+                // `FUN_00421470` `0x421495..0x4214a2`: the kept view.
+                view_26e4: simulation::KEPT_VIEW_6EAE38.load(std::sync::atomic::Ordering::Relaxed),
             });
         }
         // `FUN_004248d0`: the pit nodes of the `.trk`, owners and reservations at `0xff`.
@@ -1532,6 +1545,7 @@ impl Race {
             initial_direction: direction,
             smoke: RaceSmoke::new(how_many),
             marks: Default::default(),
+            rain_trail: Default::default(),
             session: crate::step_session::StepSession::new(
                 lm24_engine::modes::SessionMode::Practice,
             ),
@@ -1815,62 +1829,36 @@ impl Race {
         }
     }
 
-    /// Lights the `Event`s of a car in list `i` of [`RaceSmoke::lists`].
+    /// Lights the `Event`s of a car in list `i` of [`RaceSmoke::lists`] (those the body did not
+    /// light already: the steps without a spawner).
     fn light_events(
         &mut self,
         i: usize,
         events: Vec<lm24_data::car_body_effects::Event>,
         speed: i32,
     ) {
-        use lm24_data::car_body_effects::Event;
         if events.is_empty() {
             return;
         }
-        let time = TimeState {
-            effects_on: true,
-            rain_class: self.smoke.rain_class,
-            frame: self.player.counter_fd860 as u32,
-            ..TimeState::default()
-        };
-        let f = &mut self.smoke;
-        let Some(list) = f.lists.get_mut(i) else {
+        let frame = self.player.counter_fd860 as u32;
+        let Some(mut a) = Spawner::from_race(&self.smoke, i, frame) else {
             return;
         };
+        let f = &mut self.smoke;
         for e in events {
-            match e {
-                Event::Smoke(p) => {
-                    if particles::light_smoke_in(list, p, speed, &f.smoke, false, &mut f.rng)
-                        .is_some()
-                    {
-                        f.accumulated.smoke += 1;
-                    }
-                }
-                Event::Smoke2(p) => {
-                    if particles::light_smoke_in(list, p, speed, &f.smoke, true, &mut f.rng)
-                        .is_some()
-                    {
-                        f.accumulated.smoke_2 += 1;
-                    }
-                }
-                Event::Spray(p) => {
-                    if particles::light_spray_in(
-                        list, p, speed, &time, &f.spray, &mut f.rng,
-                    )
-                    .is_some()
-                    {
-                        f.accumulated.spray += 1;
-                    }
-                }
-                Event::Surface { pos, kind, smoke } => {
-                    if particles::light_surface_in(
-                        list, pos, kind, smoke, &f.clouds, &mut f.rng,
-                    )
-                    .is_some()
-                    {
-                        f.accumulated.po += 1;
-                    }
-                }
-            }
+            a.spawn(e, speed, &mut f.rng);
+        }
+        a.give_back(f, i);
+    }
+
+    /// Runs `f` with the spawner of the player's list (`0`) lent to the player: its body lights
+    /// each particle right after its point (`RaceState::spawner`).
+    pub fn with_spawner_in_player(&mut self, f: impl FnOnce(&mut Self)) {
+        let frame = self.player.counter_fd860 as u32;
+        self.player.spawner = Spawner::from_race(&self.smoke, 0, frame);
+        f(self);
+        if let Some(a) = self.player.spawner.take() {
+            a.give_back(&mut self.smoke, 0);
         }
     }
 
@@ -2180,6 +2168,11 @@ impl Race {
                 let raining = match k {
                     Some(k) => k.v706268 != 0,
                     None if scale != 0 => initial_condition_rain(root, condition),
+                    // Outside `1..=0x21` (code 0 of *Practice*) `FUN_00465710` does not write
+                    // `0x706268`: the previous race's value stays (`crate::program_weather`).
+                    None if world.weather.color_index.is_some() => {
+                        crate::program_weather::kept().v706268 != 0
+                    }
                     None => false,
                 };
                 c.player.dat_6c1ab0 = match rain {
@@ -2491,6 +2484,8 @@ impl Race {
         self.smoke.accumulated = EmissionSummary::default();
         // `FUN_004668a0` → `FUN_00420b70`: the restart clears the tyre marks.
         self.marks.erase();
+        // The same `FUN_00420b70` sets the life of the rain trail ring to 0 (`0x420e7f..0x420ebb`).
+        self.rain_trail.erase();
         // The restarts (`0x4264a3`, `0x42673d`, `0x426a47`) call `FUN_00424350` unconditionally.
         self.pits_start();
         self.brake_grid();
@@ -2983,7 +2978,19 @@ impl Race {
 
     /// The impacts of the cars with the track (`FUN_00474f60` `0x478a6c`/`0x478a9f`): each contact
     /// with a response gives damage, sparks and sound.
+    ///
+    /// In the race step each car handles its own right after its `CarDynamics`
+    /// ([`Self::player_impacts`], [`Self::one_opponent_impacts`]); this loop (first the player, then
+    /// the opponents in list order) only catches what is left.
     fn impacts_with_track(&mut self) {
+        self.player_impacts();
+        for i in 0..self.ai.len() {
+            self.one_opponent_impacts(i);
+        }
+    }
+
+    /// The player's impacts with the track ([`Self::impacts_with_track`]), with the camera's car.
+    fn player_impacts(&mut self) {
         let o = self.player.race_options;
         let damage_on =
             lm24_data::body_damage::damage_on(o.pits_on, o.pro, self.session.dat_6ea98c);
@@ -3003,18 +3010,31 @@ impl Race {
             &mut self.shock_damage,
             &mut sounds,
         );
-        sounds.from_camera = false;
-        for c in &mut self.ai {
-            sounds.id_5b4 = car_sound_id(&c.model);
-            impacts_of_one_car(
-                &mut c.car,
-                &mut c.collision,
-                damage_on,
-                &mut self.smoke,
-                &mut self.shock_damage,
-                &mut sounds,
-            );
-        }
+    }
+
+    /// The impacts with the track of opponent `ai[i]` ([`Self::impacts_with_track`]).
+    fn one_opponent_impacts(&mut self, i: usize) {
+        let o = self.player.race_options;
+        let damage_on =
+            lm24_data::body_damage::damage_on(o.pits_on, o.pro, self.session.dat_6ea98c);
+        let material_sound = self.player.material_sound;
+        let Some(c) = self.ai.get_mut(i) else {
+            return;
+        };
+        let mut sounds = ImpactSounds {
+            material_sound: &material_sound,
+            id_5b4: car_sound_id(&c.model),
+            requests: &mut self.impact_sounds,
+            from_camera: false,
+        };
+        impacts_of_one_car(
+            &mut c.car,
+            &mut c.collision,
+            damage_on,
+            &mut self.smoke,
+            &mut self.shock_damage,
+            &mut sounds,
+        );
     }
 
     /// The AI driver for the player's car as it is now (RETIRE, the pit lane and the resumed race).
@@ -3188,7 +3208,12 @@ impl Race {
             return;
         };
         let nodes = &self.path.nodes;
-        let mut fx = crate::ai_body::EffectSources::from_race(&self.path, &mut self.smoke);
+        // The player's list (`0`), lit in the body (P3).
+        let mut fx = crate::ai_body::EffectSources::from_race_spawning(
+            &self.path,
+            &mut self.smoke,
+            self.player.counter_fd860 as u32,
+        );
         if moved {
             ai_car_body(driver, nodes, &self.player, self.session.dat_6ea98c, &mut fx, false);
         }
@@ -4286,6 +4311,9 @@ impl Race {
                 Some(&mut breakdown),
                 far_target,
             );
+            // This car's impacts with the track (`FUN_00474f60` → `FUN_0047bc20`/`FUN_0047b980`),
+            // inside its `CarDynamics`: the sparks draw from `RandModulo` before the next car (P3).
+            self.one_opponent_impacts(i);
             // The end of this car's `CarDynamics` (`0x474a02`): the repositioning of the marked
             // cars.
             self.reposition_marked();
@@ -4427,8 +4455,12 @@ impl Race {
             let nodes = &self.path.nodes;
             let player = &self.player;
             let dat_6ea98c = self.session.dat_6ea98c;
-            let mut fx =
-                crate::ai_body::EffectSources::from_race(&self.path, &mut self.smoke);
+            // Each body lights its particles right after their points (P3).
+            let mut fx = crate::ai_body::EffectSources::from_race_spawning(
+                &self.path,
+                &mut self.smoke,
+                player.counter_fd860 as u32,
+            );
             let with_body = std::mem::take(&mut self.with_body);
             // `CarTrackSurfaceFlags` (`+0x512 == 0` and `+0x538 == 0`): `+0x55c` is `AiDrive`.
             for c in self.ai.iter_mut() {
@@ -4441,8 +4473,11 @@ impl Race {
                     );
                 }
             }
-            for (c, run) in self.ai.iter_mut().zip(with_body).rev() {
+            for (k, (c, run)) in self.ai.iter_mut().zip(with_body).enumerate().rev() {
                 if run {
+                    if let Some(a) = fx.spawn.as_mut() {
+                        a.list = k + 1;
+                    }
                     ai_car_body(c, nodes, player, dat_6ea98c, &mut fx, true);
                 }
             }
@@ -4789,9 +4824,12 @@ impl Race {
         self.ai_dynamicses(j..self.ai.len());
         let from_player = (!by_ai).then(|| self.player.one_dynamics_step());
         if from_player.is_some() {
+            // The player's impacts, inside its `CarDynamics` (P3).
+            self.player_impacts();
             self.reposition_marked();
         } else {
             self.player_dynamics_by_ai();
+            self.player_impacts();
         }
         self.ai_dynamicses(0..j);
         // 3. The drivers in table order (`0x47ab50`): the opponents before the player, the player
@@ -4814,7 +4852,10 @@ impl Race {
         self.apply_blocks_end(by_ai);
         // 4. The player's body, last (place 0).
         if !by_ai {
-            self.with_generators_in_player(|j| j.one_body_step_in_before());
+            // The body lights the particles of list 0 right after their points (P3).
+            self.with_spawner_in_player(|c| {
+                c.with_generators_in_player(|j| j.one_body_step_in_before())
+            });
         } else {
             self.player_body_by_ai(moved_by_ai);
         }
@@ -4831,6 +4872,8 @@ impl Race {
         self.classify_with_radio();
         self.wrong_way_notice();
         self.order_step_in_track();
+        // What the bodies did not light already (the steps without a spawner) and the impacts no
+        // `CarDynamics` handled: normally nothing (P3).
         self.consume_step_effects();
         self.impacts_with_track();
         self.light_smoke();
@@ -4845,6 +4888,86 @@ impl Race {
             self.player.zoom_4bc818 = self.player.zoom_4bc818.wrapping_add(1);
         }
         self.steps += 1;
+    }
+}
+
+/// **What the body's `Spawn*` read** (`SpawnWheelSmoke/Smoke2/Spray`, `SpawnSurfaceEffect`): the
+/// car's particle list, the parameters, the summary and the time. A copy (all `Copy`) that the
+/// body uses and gives back ([`Spawner::give_back`]), to light each particle when the original
+/// lights it: right after the draws of its point, from the same `RandModulo`.
+#[derive(Debug, Clone, Copy)]
+pub struct Spawner {
+    pub list: EffectList,
+    pub smoke: SmokeParameters,
+    pub spray: SprayParameters,
+    pub clouds: Clouds,
+    pub accumulated: EmissionSummary,
+    pub rain_class: u8,
+    /// `DAT_006fd860`.
+    pub frame: u32,
+}
+
+impl Spawner {
+    /// From list `i` of the race; `None` without it.
+    pub fn from_race(f: &RaceSmoke, i: usize, frame: u32) -> Option<Self> {
+        Some(Self {
+            list: *f.lists.get(i)?,
+            smoke: f.smoke,
+            spray: f.spray,
+            clouds: f.clouds,
+            accumulated: f.accumulated,
+            rain_class: f.rain_class,
+            frame,
+        })
+    }
+
+    /// Gives the list and the summary back to the race.
+    pub fn give_back(self, f: &mut RaceSmoke, i: usize) {
+        if let Some(l) = f.lists.get_mut(i) {
+            *l = self.list;
+        }
+        f.accumulated = self.accumulated;
+    }
+
+    /// The `Spawn*` of an effect, with the `car+0x262c` (`speed`) of that moment.
+    pub fn spawn(
+        &mut self,
+        e: lm24_data::car_body_effects::Event,
+        speed: i32,
+        rng: &mut impl particles::Random,
+    ) {
+        use lm24_data::car_body_effects::Event;
+        let time = TimeState {
+            effects_on: true,
+            rain_class: self.rain_class,
+            frame: self.frame,
+            ..TimeState::default()
+        };
+        let list = &mut self.list;
+        let r = &mut self.accumulated;
+        match e {
+            Event::Smoke(p) => {
+                if particles::light_smoke_in(list, p, speed, &self.smoke, false, rng).is_some() {
+                    r.smoke += 1;
+                }
+            }
+            Event::Smoke2(p) => {
+                if particles::light_smoke_in(list, p, speed, &self.smoke, true, rng).is_some() {
+                    r.smoke_2 += 1;
+                }
+            }
+            Event::Spray(p) => {
+                if particles::light_spray_in(list, p, speed, &time, &self.spray, rng).is_some() {
+                    r.spray += 1;
+                }
+            }
+            Event::Surface { pos, kind, smoke } => {
+                if particles::light_surface_in(list, pos, kind, smoke, &self.clouds, rng).is_some()
+                {
+                    r.po += 1;
+                }
+            }
+        }
     }
 }
 
@@ -7943,6 +8066,29 @@ QUALIFY 2 300 3 3
         c.player.car.ai_speed = 20_000;
         c.light_smoke();
         assert_eq!(c.smoke.lists[0].from_kind(2), 0);
+    }
+
+    #[test]
+    fn the_spawner_lights_in_the_list_and_gives_the_summary_back() {
+        use lm24_data::car_body_effects::Event;
+        let mut c = ring_race(2);
+        c.smoke.smoke = SmokeParameters::from_fields(&[31, 20, 15, 20]).unwrap();
+        // The player with the spawner: the body lights in list 0 and leaves no events.
+        c.with_spawner_in_player(|c| {
+            let a = c.player.spawner.as_mut().expect("lent");
+            let mut g = Generator::with_state(7);
+            a.spawn(Event::Smoke([1, 2, 3]), 500, &mut g);
+            c.player.accumulate_step_effects(&lm24_data::car_body_step::StepOutput {
+                executed: true,
+                events: vec![Event::Smoke([1, 2, 3])],
+                ..Default::default()
+            });
+        });
+        assert!(c.player.spawner.is_none(), "given back");
+        assert_eq!(c.smoke.accumulated.smoke, 1);
+        assert!(c.smoke.lists[0].live() >= 1);
+        assert_eq!(c.smoke.lists[1].live(), 0);
+        assert!(c.player.step_events.is_empty(), "already lit in the body");
     }
 
     #[test]

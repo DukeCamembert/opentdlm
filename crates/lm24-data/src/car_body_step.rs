@@ -11,7 +11,7 @@
 use crate::car_player_body::{new_player_body, BodyInputPlayer, BodyOutputPlayer};
 use crate::car_wheel_distribution::{distribute, Input as DistributionInput, State, Table};
 use crate::car_body_effects::{
-    body_effects, step_sound_of_rotate, EffectInput, StateSoundOfRotate, Event,
+    body_effects_with, step_sound_of_rotate, EffectInput, StateSoundOfRotate, Event,
 };
 use crate::car_step_closing::{
     stopped_damping, apply_closing_rotations, rotation_limiter, rotate_to_location, rotate_to_world,
@@ -104,6 +104,9 @@ pub struct StepInput<'a> {
     pub sound_of_rotate: StateSoundOfRotate,
     /// `RandModulo(n)` of the effects (default `|_| 0`).
     pub rand_module: &'a dyn Fn(i32) -> i32,
+    /// Who spawns each particle right after its point (the `Spawn*` inside the body, from the same
+    /// `RandModulo`); `None` only returns the events.
+    pub spawn: Option<crate::car_body_effects::Spawn<'a>>,
 }
 
 /// Everything the step writes.
@@ -324,7 +327,7 @@ pub fn body_step_player(e: &StepInput) -> StepOutput {
     });
 
     // --- smoke, splashes and rolling sound (before the sum of the forces) ---
-    let events = body_effects(
+    let events = body_effects_with(
         &EffectInput {
             f1e9c: e.car_1e9c,
             f1e9d: e.car_1e9d,
@@ -343,6 +346,7 @@ pub fn body_step_player(e: &StepInput) -> StepOutput {
             smoke: tail_s.smoke,
         },
         |n| (e.rand_module)(n),
+        e.spawn,
     );
     let mut sound_of_rotate = e.sound_of_rotate;
     let sound_of_rotate_request = step_sound_of_rotate(
@@ -582,6 +586,7 @@ mod tests {
             dat_4bc816_zero: false,
             sound_of_rotate: StateSoundOfRotate::default(),
             rand_module: &RAND0,
+            spawn: None,
         }
     }
 

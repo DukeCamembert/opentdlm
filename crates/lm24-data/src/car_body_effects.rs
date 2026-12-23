@@ -83,9 +83,23 @@ fn draw_splash(e: &EffectInput, base: [i32; 3], r: &mut impl FnMut(i32) -> i32) 
 
 /// Smoke (2 bursts per flag) and splashes, in the original's order.
 pub fn body_effects(e: &EffectInput, rand_module: impl FnMut(i32) -> i32) -> Vec<Event> {
+    body_effects_with(e, rand_module, None)
+}
+
+/// **Who spawns each particle** at the moment the body asks for it: the original's `Spawn*` runs
+/// right after the draws of its point, inside the body, and draws from the same `RandModulo`.
+/// It gets the effect and the `car+0x262c` of that moment (what the `Spawn*` reads).
+pub type Spawn<'a> = &'a dyn Fn(Event, i32);
+
+/// [`body_effects`] with who spawns each particle right after its point.
+pub fn body_effects_with(
+    e: &EffectInput,
+    rand_module: impl FnMut(i32) -> i32,
+    spawn: Option<Spawn>,
+) -> Vec<Event> {
     // `0x43f3cd..0x43f3e6`: spray with `+0x21c4 == 0` and `DAT_006c1ab0 < 0x1000000`.
     let spray = e.car_21c4_zero && e.dat_6c1ab0 < 0x100_0000;
-    effects(e, spray, rand_module)
+    effects(e, spray, rand_module, spawn)
 }
 
 /// The effects of `CarUpdateBodyAi`: the same block as the player (the same smoke bursts), with the
@@ -95,42 +109,66 @@ pub fn body_ai_effects(
     rain_706268: bool,
     rand_module: impl FnMut(i32) -> i32,
 ) -> Vec<Event> {
-    effects(e, rain_706268 && e.car_21c4_zero, rand_module)
+    body_ai_effects_with(e, rain_706268, rand_module, None)
 }
 
-fn effects(e: &EffectInput, spray: bool, mut rand_module: impl FnMut(i32) -> i32) -> Vec<Event> {
+/// [`body_ai_effects`] with who spawns each particle right after its point.
+pub fn body_ai_effects_with(
+    e: &EffectInput,
+    rain_706268: bool,
+    rand_module: impl FnMut(i32) -> i32,
+    spawn: Option<Spawn>,
+) -> Vec<Event> {
+    effects(e, rain_706268 && e.car_21c4_zero, rand_module, spawn)
+}
+
+fn effects(
+    e: &EffectInput,
+    spray: bool,
+    mut rand_module: impl FnMut(i32) -> i32,
+    spawn: Option<Spawn>,
+) -> Vec<Event> {
     let r = &mut rand_module;
     let mut ev = Vec::new();
+    // Each `Spawn*` right after its point (before the draws of the next point).
+    let mut ask = |x: Event| {
+        ev.push(x);
+        if let Some(s) = spawn {
+            s(x, e.vel_262c);
+        }
+    };
     if e.f1e9c {
         for _ in 0..2 {
             let p = draw_smoke(e, r);
-            ev.push(Event::Smoke(p));
-            ev.push(Event::Smoke2(p));
+            ask(Event::Smoke(p));
+            ask(Event::Smoke2(p));
         }
     }
     if e.f1e9d {
         for _ in 0..2 {
             let p = draw_smoke(e, r);
-            ev.push(Event::Smoke2(p));
+            ask(Event::Smoke2(p));
         }
     }
     if fire_splashes(e.mode_eade4, e.vel_262c, e.counter_fd860) {
         if spray {
             if e.local_16c == 2 {
-                ev.push(Event::Spray(draw_splash(e, e.wheel_2770, r)));
+                let p = draw_splash(e, e.wheel_2770, r);
+                ask(Event::Spray(p));
             }
             if e.local_174 == 2 {
-                ev.push(Event::Spray(draw_splash(e, e.wheel_2774, r)));
+                let p = draw_splash(e, e.wheel_2774, r);
+                ask(Event::Spray(p));
             }
         } else {
             let pos = draw_splash(e, e.wheel_2770, r);
-            ev.push(Event::Surface {
+            ask(Event::Surface {
                 pos,
                 kind: e.local_16c,
                 smoke: e.smoke,
             });
             let pos = draw_splash(e, e.wheel_2774, r);
-            ev.push(Event::Surface {
+            ask(Event::Surface {
                 pos,
                 kind: e.local_174,
                 smoke: e.smoke,
@@ -339,5 +377,36 @@ mod tests {
         e.f1e9c = true;
         e.mode_eade4 = 0;
         assert_eq!(body_ai_effects(&e, true, |_| 0), body_effects(&e, |_| 0));
+    }
+
+    /// P3: with a spawner, each `Spawn*` runs right after the 3 draws of its point (the `Smoke`
+    /// and the `Smoke2` of the same point together), before the draws of the next point, and gets
+    /// the `car+0x262c` of that moment.
+    #[test]
+    fn each_particle_spawns_right_after_its_point() {
+        let mut e = base();
+        e.f1e9c = true;
+        e.f1e9d = true;
+        e.mode_eade4 = 0;
+        e.vel_262c = 1234;
+        let order = std::cell::RefCell::new(String::new());
+        let spawn = |ev: Event, v: i32| {
+            assert_eq!(v, 1234);
+            order.borrow_mut().push(match ev {
+                Event::Smoke(_) => 'F',
+                Event::Smoke2(_) => 'G',
+                _ => '?',
+            });
+        };
+        let ev = body_effects_with(
+            &e,
+            |_| {
+                order.borrow_mut().push('r');
+                0
+            },
+            Some(&spawn),
+        );
+        assert_eq!(order.into_inner(), "rrrFGrrrFGrrrGrrrG");
+        assert_eq!(ev.len(), 6, "the events still come out");
     }
 }

@@ -632,7 +632,7 @@ where
                 if r.s > 0 {
                     self.est.sum_a18b88 += input.material.sum_a18b88;
                     // `0x478a6c`/`0x478a9f`: the damage (`FUN_0047bc20`) and the sparks/sound
-                    // (`FUN_0047b980`); handled by `Race`.
+                    // (`FUN_0047b980`); `Race` handles them right after this car's dynamics.
                     let b = arm.map(|v| v as i32);
                     let w = car_sim::local_to_world(&self.car.orient, b);
                     self.est.impacts_with_track.push(ImpactWithTrack {

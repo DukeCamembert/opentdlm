@@ -90,7 +90,10 @@ pub fn ls_launchers(ls: &lm24_data::ls::LevelScript) -> Vec<[i32; 3]> {
 /// `0x6fd854`: no fog, in the sessions with a weather list (`FUN_0048f5c0`); otherwise from the
 /// weather code.
 pub fn clean_sky(f: &crate::frame_link::FrameBinding) -> bool {
-    if f.cfg.scale == 0 {
+    if crate::program_weather::not_written(f) {
+        // Outside `1..=0x21` `FUN_00465710` does not write it: the previous race's value.
+        f.previous_weather.v6fd854
+    } else if f.cfg.scale == 0 {
         matches!(f.code_co, Some(1..=0x0a | 0x0d..=0x0f | 0x13..=0x14))
     } else {
         f.weather.conditions.get(f.weather.current).is_some_and(|c| !c.fog)

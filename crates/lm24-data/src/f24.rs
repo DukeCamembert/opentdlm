@@ -10,6 +10,9 @@
 //! ```
 //!
 //! The file size is always `12 + width * height * 3`.
+//!
+//! **The channel order is `R, G, B`** (with `B, G, R` the colours come out swapped). The pixels
+//! are kept here as they are in the file; whoever draws them picks the order.
 
 use std::fmt;
 use std::path::Path;
@@ -151,7 +154,8 @@ impl F24Image {
         &self.pixels
     }
 
-    /// The 3 bytes of the pixel at `(x, y)`, or `None` if it is out of bounds.
+    /// The 3 bytes of the pixel at `(x, y)`, or `None` if it is out of bounds. In file order,
+    /// `R, G, B` (see the top of the module).
     pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 3]> {
         if x >= self.width || y >= self.height {
             return None;

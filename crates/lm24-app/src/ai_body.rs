@@ -200,6 +200,8 @@ pub fn restore_by_repositioner(
     is_player: bool,
 ) {
     crate::repositioner::restore_state_421470(&mut c.car, pos, orient);
+    // `+0x26e4 = DAT_006eae38` (`0x421495..0x4214a2`).
+    c.view_26e4 = crate::simulation::KEPT_VIEW_6EAE38.load(std::sync::atomic::Ordering::Relaxed);
     // `+0x1ea0 = 0`, `+0x1ea4`.
     c.ai.bits_1ea0 = 0;
     c.ai.pits_lane = false;
@@ -380,7 +382,10 @@ fn mount(race: &mut crate::race::Race, weather: TireWeather) -> usize {
         .collect();
     let variant_modes = variant_hysteresis(race, weather, &fields10);
     let mut n = 0;
+    let view = crate::simulation::KEPT_VIEW_6EAE38.load(std::sync::atomic::Ordering::Relaxed);
     for i in 0..race.ai.len() {
+        // `FUN_00421470` (the setup and the restart): `+0x26e4 = DAT_006eae38`.
+        race.ai[i].view_26e4 = view;
         // The sources of the opponent's own model (its `.car`, engine and geometry).
         let pieces = race.ai[i].pieces.clone();
         let own = pieces
@@ -565,12 +570,30 @@ pub fn return_to_player(c: &CarAi, j: &mut crate::simulation::RaceState) {
 
 /// The sources of the effects of the AI body (`CarUpdateBodyAi`) that live outside the car: the
 /// cloud boxes, the rain and the random generator.
+///
+/// The generator is the race's particle generator (`RaceSmoke::rng`): the original has a single
+/// stream (`DAT_006f239c`) for the body and the `Spawn*`, and each `Spawn*` runs right after the
+/// draws of its point. With [`Self::spawn`] the body does the same; without it (the grid settling,
+/// the opening) the points stay in `step_events` and are lit at the end of the step
+/// (`consume_step_effects`).
 pub struct EffectSources<'a> {
     pub regions: &'a [Vec<lm24_data::trk_nodes::Box>],
     pub smoke_point: [i32; 3],
     pub rng: &'a mut lm24_engine::particles::Generator,
     /// The race's `RandBelow` (`RaceSmoke::rand_below`, `0x6f23a0`).
     pub rand_below: &'a mut lm24_engine::ai::Draw,
+    /// The race's particle lists and the model spawner (P3); `list` = that of the car of the next
+    /// body (`k + 1` for `ai[k]`, `0` for the player driven by the AI).
+    pub spawn: Option<SpawnInRace<'a>>,
+}
+
+/// The race's particle lists, for the AI body to light each particle at the right moment.
+pub struct SpawnInRace<'a> {
+    pub lists: &'a mut Vec<lm24_engine::particles::EffectList>,
+    pub accumulated: &'a mut lm24_engine::particles::EmissionSummary,
+    /// The parameters, the rain class and the frame (the list and the summary come from above).
+    pub model: crate::race::Spawner,
+    pub list: usize,
 }
 
 impl<'a> EffectSources<'a> {
@@ -586,6 +609,40 @@ impl<'a> EffectSources<'a> {
             smoke_point: smoke.smoke_point,
             rng: &mut smoke.rng,
             rand_below: &mut smoke.rand_below,
+            spawn: None,
+        }
+    }
+
+    /// Like [`Self::from_race`], with the body lighting each particle right after its point (the
+    /// race step). `frame` = `DAT_006fd860`.
+    pub fn from_race_spawning(
+        path: &'a crate::race::TrackPath,
+        smoke: &'a mut crate::race::RaceSmoke,
+        frame: u32,
+    ) -> Self {
+        let model = crate::race::Spawner {
+            list: lm24_engine::particles::EffectList::new(),
+            smoke: smoke.smoke,
+            spray: smoke.spray,
+            clouds: smoke.clouds,
+            accumulated: smoke.accumulated,
+            rain_class: smoke.rain_class,
+            frame,
+        };
+        EffectSources {
+            regions: path
+                .node_track
+                .as_ref()
+                .map_or(&[][..], |p| p.regions.as_slice()),
+            smoke_point: smoke.smoke_point,
+            rng: &mut smoke.rng,
+            rand_below: &mut smoke.rand_below,
+            spawn: Some(SpawnInRace {
+                lists: &mut smoke.lists,
+                accumulated: &mut smoke.accumulated,
+                model,
+                list: 0,
+            }),
         }
     }
 
@@ -805,6 +862,22 @@ pub fn body_step(
         rng.set(g);
         v
     };
+    // The `Spawn*` of each particle right after its point, from the same `RandModulo` (P3).
+    let spawner = std::cell::RefCell::new(fx.spawn.as_ref().and_then(|a| {
+        Some(crate::race::Spawner {
+            list: *a.lists.get(a.list)?,
+            accumulated: *a.accumulated,
+            ..a.model
+        })
+    }));
+    let spawn = |ev: lm24_data::car_body_effects::Event, vel: i32| {
+        if let Some(a) = spawner.borrow_mut().as_mut() {
+            let mut g = rng.get();
+            a.spawn(ev, vel, &mut g);
+            rng.set(g);
+        }
+    };
+    let with_spawner = spawner.borrow().is_some();
     let x = ExtraAi {
         materials: &materials,
         tab_pitching,
@@ -821,11 +894,21 @@ pub fn body_step(
             car_21c4: c.c_21c4,
             rain_706268: j.rain_706268(),
             rand_module: &rand_module,
+            spawn: with_spawner
+                .then_some(&spawn as &dyn Fn(lm24_data::car_body_effects::Event, i32)),
         }),
     };
     let car_538 = u8::from(c.car.stopped);
     let output = body_step_ai(&mut body, &e, car_538, &x);
+    drop(x);
     *fx.rng = rng.get();
+    if let (Some(a), Some(dest)) = (spawner.into_inner(), fx.spawn.as_mut()) {
+        if let Some(l) = dest.lists.get_mut(dest.list) {
+            *l = a.list;
+        }
+        *dest.accumulated = a.accumulated;
+        dest.model.accumulated = a.accumulated;
+    }
     // `+0x26cc`: the average of `local_164` of the wheels on the ground, for the `AiSenseTrack` of
     // the next step.
     c.ai.resource_speed = body.c_26cc;
@@ -867,7 +950,10 @@ pub fn body_step(
         if s.drawn {
             *fx.rand_below = peek;
         }
-        c.step_events.extend_from_slice(&s.events);
+        // With the spawner the body already lit them.
+        if !with_spawner {
+            c.step_events.extend_from_slice(&s.events);
+        }
         // body → `CarState`.
         let car = &mut c.car;
         car.pos = [body.c_18, body.c_1c, body.c_20];
@@ -977,5 +1063,17 @@ mod tests {
         assert_eq!(c.rel_2120(0), 1);
         assert_eq!((c.c_08, c.c_20d4, c.c_2114), (900, 7, 53));
         assert_eq!((c.c_20fc, c.c_2100, c.c_2154, c.c_2504), (9, 10, 1, 410));
+    }
+
+    /// Each opponent's `+0x26e4` is that of `FUN_00421470`: the kept view `DAT_006eae38` (0..2),
+    /// on the grid and in the repositioner; the 3 of `Cars_InitReplays` is only the player's.
+    #[test]
+    fn the_opponent_26e4_is_the_kept_view_of_the_setup() {
+        let mut c = crate::simulation_binding::tests::race(2);
+        assert!(c.ai.iter().all(|k| k.view_26e4 <= 2));
+        let k = &mut c.ai[0];
+        k.view_26e4 = 3;
+        restore_by_repositioner(k, [0; 3], [0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000], false);
+        assert!(k.view_26e4 <= 2, "{}", k.view_26e4);
     }
 }

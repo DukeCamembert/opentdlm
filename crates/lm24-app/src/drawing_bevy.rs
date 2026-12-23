@@ -244,7 +244,12 @@ impl FrameDrawing {
             view_without_cut: false,
             camera_car: 0,
             link,
-            frame_link: FrameBinding::new(FrameConfig::default(), Default::default()),
+            frame_link: {
+                // The weather the previous race left (the original's globals are not reset).
+                let mut f = FrameBinding::new(FrameConfig::default(), Default::default());
+                f.previous_weather = crate::program_weather::kept();
+                f
+            },
             scene,
             regions: Vec::new(),
             frame: 0,
@@ -300,7 +305,7 @@ impl FrameDrawing {
 
     /// The cap of the glare (`0x6fe218`) and whether the weather has a sun (`0x6fd7d4`).
     pub fn sun_time(&self) -> (i32, bool) {
-        crate::sun::code_time(self.frame_link.code_co.filter(|_| self.frame_link.cfg.scale == 0))
+        crate::program_weather::sun_time(&self.frame_link)
     }
 
     /// One frame with the given camera and clock (pure: touches neither Bevy nor `Race`).

@@ -353,6 +353,9 @@ pub struct FrameBinding {
     pub seen_view_swaps: u32,
     /// What `FUN_0048f9c0` left in this frame (`0x706260`, the colour and distance of the fog).
     pub interpolated_time: Option<Interpolation>,
+    /// The weather the previous race left in the globals (`crate::program_weather`): applies with
+    /// scale 0 and a `.coN` code outside `1..=0x21`, which `FUN_00465710` does not write.
+    pub previous_weather: crate::program_weather::ProgramWeather,
 }
 
 impl FrameBinding {
@@ -395,6 +398,7 @@ impl FrameBinding {
             cut_6fd414: true,
             seen_view_swaps: 0,
             interpolated_time: None,
+            previous_weather: Default::default(),
             weather,
             cfg,
         }
@@ -457,6 +461,13 @@ impl FrameBinding {
         let (weather, rain, fog_on) = code.map_or((weather, rain, fog_on), |k| {
             (k.v6eae00 as u8, k.v6eae00 == 3, k.v6fd856 != 0)
         });
+        // Outside `1..=0x21` `FUN_00465710` does not write them: the previous race's (`0x6eae00`
+        // is the frontend's).
+        let (rain, fog_on) = if crate::program_weather::not_written(self) {
+            (self.previous_weather.v6fe1de, self.previous_weather.v6fd856)
+        } else {
+            (rain, fog_on)
+        };
         let e = ClockInput {
             kind: self.cfg.kind,
             counter,

@@ -1866,6 +1866,9 @@ pub fn fill_install(menus: &mut Menus, root: &Path) {
 
 /// The screen backgrounds: `lemans.pck` opened once and the images already converted, per screen
 /// (the engine says which one each screen uses).
+///
+/// The `.f24` channel order is `Rgb`, the same as the viewer's; `LM24_MENU_BGR=1` swaps it, only to
+/// check.
 #[derive(Resource, Default)]
 pub struct Backgrounds {
     /// `lemans.pck` (stays open: it is 16 MB).
@@ -4585,6 +4588,10 @@ pub fn log_systems(app: &mut App) {
                 ),
                 // `FUN_00413c10`: the tyre marks on the ground.
                 crate::tire_marks_bevy::draw_marks
+                    .run_if(crate::drawing_bevy::new_image)
+                    .after(crate::frame_binding::frame_system),
+                // `FUN_00414380` (`[0x6fd7d0]`): the rain trail on the ground.
+                crate::rain_trail_bevy::draw_trail
                     .run_if(crate::drawing_bevy::new_image)
                     .after(crate::frame_binding::frame_system),
                 // `DrawObjectOverlay` (`0x4605c0`): the car shadow.

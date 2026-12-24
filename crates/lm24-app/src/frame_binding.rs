@@ -895,8 +895,15 @@ impl FrameEffects for AppEffects<'_> {
                         self.race.player.race_options.pro,
                     );
                     self.race.player.c2090 = r.pit_car.fuel;
-                    // O *SAVE GAME* (`FUN_0042cbb0`).
-                    if std::mem::take(&mut r.pit_effects.save) != 0 {
+                    // Improvement (24 Hours autosave): the first time in each stop that *SAVE GAME*
+                    // can be chosen, the race saves itself.
+                    let auto = !r.autosaved_this_stop
+                        && crate::branches::page_5_visible(&r.pit_car, r.session_kind);
+                    if auto {
+                        r.autosaved_this_stop = true;
+                    }
+                    // *SAVE GAME* (`FUN_0042cbb0`).
+                    if std::mem::take(&mut r.pit_effects.save) != 0 || auto {
                         if let Some(p) = r.race_event.as_ref() {
                             let d = crate::recorded_race::serialize(
                                 &p.header,
@@ -1919,6 +1926,9 @@ fn resume_race(
         Ok(()) => {
             branches.opening = 0;
             branches.open_pit();
+            // The race was just read: this stop's autosave does not save it again (each save
+            // raises the cars by the save offset).
+            branches.autosaved_this_stop = true;
             if let Some(p) = race.player_stop() {
                 branches.pit_car.time = p.time;
                 branches.pit_car.driver = p.this_step;

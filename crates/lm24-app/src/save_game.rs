@@ -230,6 +230,43 @@ pub fn save(
     Ok(destination)
 }
 
+/// The file that keeps the name of the save in use, next to the saves (autosave improvement; the
+/// original has none of this and always starts on `"default"`).
+pub const SAVE_IN_USE_FILE: &str = "save_in_use.txt";
+
+/// The name kept in [`SAVE_IN_USE_FILE`] (the first line, up to 15 characters); `None` without the
+/// file or when empty.
+pub fn save_in_use(profile: Option<&crate::profile::PlayerProfile>) -> Option<String> {
+    let t = std::fs::read_to_string(save_folder(profile).join(SAVE_IN_USE_FILE)).ok()?;
+    save_in_use_name(&t)
+}
+
+/// The first line of the text of [`SAVE_IN_USE_FILE`], up to 15 characters.
+pub fn save_in_use_name(text: &str) -> Option<String> {
+    let n: String = text.lines().next()?.trim().chars().take(15).collect();
+    (!n.is_empty()).then_some(n)
+}
+
+/// Keeps `name` as the save in use.
+pub fn keep_save_in_use(profile: Option<&crate::profile::PlayerProfile>, name: &str) -> Result<(), String> {
+    let folder = save_folder(profile);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    write(&folder.join(SAVE_IN_USE_FILE), format!("{name}\r\n").as_bytes())
+}
+
+/// **The career autosave**: saves the save in use (`Menus::current_save_name`) and keeps it as the
+/// save in use.
+pub fn autosave(profile: Option<&crate::profile::PlayerProfile>, menus: &Menus, why: &str) {
+    let name = menus.current_save_name.clone();
+    match save(profile, menus, &name) {
+        Ok(c) => {
+            let _ = keep_save_in_use(profile, &name);
+            println!("autosave ({why}): {}", c.display());
+        }
+        Err(e) => println!("autosave ({why}): NOT saved ({name}) — {e}"),
+    }
+}
+
 fn write(destination: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(destination, bytes).map_err(|e| format!("{}: {e}", destination.display()))
 }
@@ -311,6 +348,17 @@ mod tests {
             },
             base.join("Save"),
         )
+    }
+
+    #[test]
+    fn the_save_in_use_is_kept_and_read_next_to_the_saves() {
+        let (p, save) = temporary_profile("in-use");
+        assert_eq!(save_in_use(Some(&p)), None);
+        keep_save_in_use(Some(&p), "DUKE").unwrap();
+        assert!(save.join(SAVE_IN_USE_FILE).is_file());
+        assert_eq!(save_in_use(Some(&p)).as_deref(), Some("DUKE"));
+        assert_eq!(save_in_use_name("  \r\n"), None);
+        assert_eq!(save_in_use_name("A-NAME-MUCH-TOO-LONG\r\n").as_deref(), Some("A-NAME-MUCH-TOO"));
     }
 
     #[test]

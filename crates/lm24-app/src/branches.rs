@@ -2772,7 +2772,8 @@ impl PitMenu {
     }
 }
 
-fn page_5_visible(car: &PitCar, kind: i32) -> bool {
+/// Page 5 (*SAVE GAME*) of the pit menu: only in the 24 Hours, stopped and with no service running.
+pub(crate) fn page_5_visible(car: &PitCar, kind: i32) -> bool {
     kind == 5 && car.driver == STOPPED_DRIVER && car.time == 0
 }
 

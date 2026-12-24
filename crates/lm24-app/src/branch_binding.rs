@@ -693,6 +693,8 @@ pub struct BranchesInRace {
     pub driver_name: [u8; 16],
     /// `0x4bc80c != 0`: the pit menu is open.
     pub pit_open_menu: bool,
+    /// Improvement (24 Hours autosave): this stop already saved the race (once per stop).
+    pub autosaved_this_stop: bool,
     pub pit_keys: PitKeys,
     pub pit_effects: EffectsRealPit,
     /// The 24 Hours: where the *SAVE GAME* of the menu saves the race.
@@ -739,6 +741,7 @@ impl BranchesInRace {
             name: None,
             driver_name: [0; 16],
             pit_open_menu: false,
+            autosaved_this_stop: false,
             pit_keys: PitKeys::default(),
             pit_effects: EffectsRealPit::default(),
             pos_call_step: 0,
@@ -850,6 +853,7 @@ impl BranchesInRace {
     pub fn open_pit(&mut self) {
         self.pit.open(&mut self.pit_car);
         self.pit_open_menu = true;
+        self.autosaved_this_stop = false;
     }
 }
 

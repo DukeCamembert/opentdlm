@@ -7097,12 +7097,18 @@ impl Menus {
             Action::ModeLeMans(mode) => {
                 // `FUN_1003ee80`: `+0x20e5c` always (`0x1003ef30`/`0x1003efbf`); `DAT_1024de40`
                 // only on the way to screen 9.
-                self.game.mode_le_mans = u32::from(mode);
-                // `0x1003eeb0`/`0x1003ef3f`: with the main menu on the first item (*Le Mans*) the
-                // save name goes back to `"default"`.
-                if self.blocks[MAIN_MENU as usize].selected == 0 {
-                    self.current_save_name = "default".to_string();
+                // Improvement (autosave): with a 24 Hours race saved midway (`<save>.lma`/`.lmp`,
+                // the *Load … Le Mans* the screen shows), *Amateur* or *Professional* resume it,
+                // like *Load*, instead of starting another. The original always started a new one.
+                if !self.select_mode_from_championship() && self.snapshots_le_mans[usize::from(mode.min(1))] {
+                    p.push(Request::ResumeLeMans(mode));
+                    return;
                 }
+                self.game.mode_le_mans = u32::from(mode);
+                // Improvement (with the autosave): the save in use stays. The original
+                // (`0x1003eeb0`/`0x1003ef3f`), with the main menu on the first item (*Le Mans*),
+                // set the save name to `"default"`, and the autosave would then write `default.sav`
+                // instead of the loaded save.
                 if self.select_mode_from_championship() {
                     // `FUN_1003ee80` cases 0 (`0x1003eeeb`) and 1 (`0x1003ef7b`): `DAT_1023e4b8`
                     // (the `DAT_1022eb30` of Endurance) becomes 0/1 and a new Endurance season
@@ -9298,20 +9304,26 @@ impl Menus {
     pub fn loaded(&mut self, name: &str, championship: Option<Championship>) -> Vec<Request> {
         let mut p = Vec::new();
         let ok = championship.is_some();
-        if let Some(mut c) = championship {
-            c.join_calendar(&self.campaign.seasons);
-            // `LoadCareerSave` calls `UnpackCareerSave` right after reading the file.
-            c.rebuild_emails_from_sav(&mut self.game.attract_prng);
-            self.campaign = c;
-            self.loaded_game_tracks();
-            // `DAT_1024de40` is `+0x184` of the trailer of region 2.
-            self.game.mode_le_mans_1024de40 = self.campaign.careers[usize::from(REGION_LE_MANS)].mode_eb30;
-            self.current_save_name = name.chars().take(15).collect();
+        if let Some(c) = championship {
+            self.apply_loaded_game(name, c);
         }
         p.extend(self.show_message(if ok { 0 } else { 3 }));
         let previous = self.previous;
         p.extend(self.go_to(previous));
         p
+    }
+
+    /// What `LoadCareerSave` does to the state with a `.sav` read, without a message or a screen
+    /// change: [`Self::loaded`] of screen 20 and the automatic load at startup (improvement).
+    pub fn apply_loaded_game(&mut self, name: &str, mut c: Championship) {
+        c.join_calendar(&self.campaign.seasons);
+        // `LoadCareerSave` calls `UnpackCareerSave` right after reading the file.
+        c.rebuild_emails_from_sav(&mut self.game.attract_prng);
+        self.campaign = c;
+        self.loaded_game_tracks();
+        // `DAT_1024de40` is `+0x184` of the trailer of region 2.
+        self.game.mode_le_mans_1024de40 = self.campaign.careers[usize::from(REGION_LE_MANS)].mode_eb30;
+        self.current_save_name = name.chars().take(15).collect();
     }
 
     /// The host's answer to [`Request::EraseNamed`] (`DrawSaveGameMenu`): deleted, message 2 and
@@ -12183,6 +12195,46 @@ mod tests {
             let v: Vec<u8> = c.emails.iter().map(|m| m.team).collect();
             assert!(v.contains(&e) && v.len() >= 2, "{e}: {v:?}");
         }
+    }
+
+    #[test]
+    fn amateur_or_professional_resume_the_race_saved_midway() {
+        let mut m = Menus::default();
+        m.current_save_name = "DUKE".into();
+        m.snapshots_le_mans = [false, true];
+        m.go_to(SELECT_MODE);
+        let mut p = Vec::new();
+        m.execute(Action::ModeLeMans(1), &mut p);
+        // With the `.lmp` saved, *Professional* is *Load Pro Le Mans*: the save stays the same.
+        assert_eq!(p, vec![Request::ResumeLeMans(1)]);
+        assert_eq!(m.current_save_name, "DUKE");
+        assert_eq!(m.screen, SELECT_MODE);
+        // Without the `.lma`, *Amateur* starts a new one (goes to the e-mail list).
+        let mut p = Vec::new();
+        m.execute(Action::ModeLeMans(0), &mut p);
+        assert!(!p.contains(&Request::ResumeLeMans(0)));
+        assert_eq!(m.screen, EMAIL_LIST);
+    }
+
+    /// **Improvement (with the autosave):** choosing *Le Mans* on the main menu (first item) no
+    /// longer sets the save to `"default"` (`0x1003eeb0`/`0x1003ef3f` in the original).
+    #[test]
+    fn le_mans_from_the_main_menu_keeps_the_save_in_use() {
+        let mut m = Menus::default();
+        m.current_save_name = "DUKE".into();
+        m.blocks[MAIN_MENU as usize].selected = 0;
+        m.go_to(SELECT_MODE);
+        m.execute(Action::ModeLeMans(0), &mut Vec::new());
+        assert_eq!(m.current_save_name, "DUKE");
+    }
+
+    #[test]
+    fn the_game_loaded_at_startup_shows_no_message_and_keeps_the_screen() {
+        let mut m = Menus::default();
+        let screen = m.screen;
+        m.apply_loaded_game("DUKE", Championship::default());
+        assert_eq!(m.current_save_name, "DUKE");
+        assert_eq!((m.screen, m.message), (screen, None));
     }
 
     #[test]

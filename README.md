@@ -128,6 +128,12 @@ game's six languages (English, French, German, Spanish, Italian, Portuguese).
   5 s a `fps:` line goes to the log. Each frame slower than 33 ms writes a `fps: slow frame` line
   with the time of the race, the HUD and the rest.
 - **Saves** live in `%LOCALAPPDATA%` instead of the game folder.
+- **Autosave.** The career is saved into the save in use after every race (all modes but the
+  demo) and on exit, and the game loads that save at startup (its name is kept in
+  `Save\save_in_use.txt`). In the 24 Hours the race is saved at every pit stop, with the
+  original's GAME SAVED OK; Amateur and Professional then resume it, and a finished 24 Hours
+  deletes it. Choosing Le Mans on the main menu keeps the save in use (the original switched to
+  `default`).
 
 ## Building from source
 

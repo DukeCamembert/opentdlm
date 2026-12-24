@@ -3359,6 +3359,7 @@ pub fn start_frontend(
         menus.campaign.language = ini.word_14.min(5) as u8;
     }
     fill_install(&mut menus, &game.runtime.root);
+    load_save_in_use(&mut menus, profile.as_deref());
     // The menu texts in the 6 languages (`frontend.dll` of the installation, read only).
     crate::translations::load(&game.runtime.root);
     // The sound devices are the `cpal` outputs (the tests do not query the machine).
@@ -4248,6 +4249,10 @@ pub fn return_to_menus(
     mut fonts: ResMut<Assets<Font>>,
     mut images: ResMut<Assets<Image>>,
     drawing: Option<Res<crate::drawing_bevy::FrameDrawing>>,
+    (profile, race_event): (
+        Option<Res<crate::profile::PlayerProfile>>,
+        Option<Res<crate::recorded_race::RecordableRace>>,
+    ),
     roots: Query<
         Entity,
         (
@@ -4326,6 +4331,22 @@ pub fn return_to_menus(
     // Kind 8: the demonstration (attract) returns to the main menu (screen 0).
     requests.extend(frontend.0.menus.after_demo());
     draw_june_ws(&mut frontend.0.menus, &lm24_core::game_dir::root());
+    // Improvement (autosave): the career saves into the save in use after each race, in every
+    // mode but the demonstration. A 24 Hours race that reached the end deletes the race saved
+    // midway (`<save>.lma`/`.lmp`), so the next one starts from zero.
+    if let Some(p) = profile.as_deref() {
+        let kind = frontend.0.menus.game.session_kind;
+        if kind == 5 && race.0.phase() == crate::laps::RacePhase::Meta {
+            if let Some(g) = race_event.as_deref() {
+                if std::fs::remove_file(&g.path).is_ok() {
+                    println!("autosave: 24 Hours finished, {} deleted", g.path.display());
+                }
+            }
+        }
+        if kind != 8 {
+            crate::save_game::autosave(Some(p), &frontend.0.menus, "end of race");
+        }
+    }
     println!(
         "after the race: the race ended (position {position}); back to the menus on screen {} ({} requests)",
         frontend.0.menus.screen,
@@ -4739,7 +4760,8 @@ pub fn log_systems(app: &mut App) {
                 .after(VisibilitySystems::CheckVisibility),
         )
         // Saves the options on exit (the original's `gameExit`/`frontend_exit`).
-        .add_systems(Last, save_to_exit);
+        .add_systems(Last, save_to_exit)
+        .add_systems(Update, keep_save_in_use);
 }
 
 // Screen 38: Lap Records (`DrawLapRecords`, `0x10043700`).
@@ -5848,7 +5870,48 @@ pub fn save_to_exit(
     }
     if let (Some(p), Some(f)) = (profile.as_deref(), frontend.as_deref()) {
         crate::profile::save_and_say(p, &f.0.menus, "exit");
+        // Improvement (autosave): the career is also saved on exit.
+        crate::save_game::autosave(Some(p), &f.0.menus, "exit");
     }
+}
+
+/// **Improvement (autosave): the save in use is loaded at startup**
+/// ([`crate::save_game::save_in_use`]), without a message or a screen change. The original always
+/// starts with a new career and the `"default"` save. Without a profile (the tests) it does nothing.
+fn load_save_in_use(menus: &mut Menus, profile: Option<&crate::profile::PlayerProfile>) {
+    let Some(p) = profile else { return };
+    let Some(name) = crate::save_game::save_in_use(Some(p)) else {
+        println!("autosave: no save in use — new career (default)");
+        return;
+    };
+    match crate::save_game::load(Some(p), &name) {
+        Ok(c) => {
+            println!("autosave: save in use loaded ({name}) — {}", c.summary());
+            menus.apply_loaded_game(&name, c);
+        }
+        Err(e) => println!("autosave: save in use NOT loaded ({name}) — {e}"),
+    }
+}
+
+/// **Improvement (autosave): the save in use is kept** whenever `Menus::current_save_name` changes
+/// (load, save as, *New Game*), so the next startup loads it. Without a profile it does nothing.
+pub fn keep_save_in_use(
+    profile: Option<Res<crate::profile::PlayerProfile>>,
+    frontend: Option<Res<AppMenus>>,
+    mut seen: Local<Option<String>>,
+) {
+    let (Some(p), Some(f)) = (profile.as_deref(), frontend.as_deref()) else {
+        return;
+    };
+    let name = &f.0.menus.current_save_name;
+    if seen.as_deref() == Some(name.as_str()) {
+        return;
+    }
+    match crate::save_game::keep_save_in_use(Some(p), name) {
+        Ok(()) => println!("autosave: save in use = {name}"),
+        Err(e) => println!("autosave: save in use NOT kept ({name}) — {e}"),
+    }
+    *seen = Some(name.clone());
 }
 
 // The headless run of the menus.

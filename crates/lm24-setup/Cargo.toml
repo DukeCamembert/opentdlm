@@ -1,6 +1,6 @@
 [package]
 name = "lm24-setup"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 license.workspace = true
 description = "The Open TDLM installer: a step-by-step window that installs the game for the current user and finds or copies the original game files."

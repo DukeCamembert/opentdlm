@@ -3,6 +3,55 @@
 What changed in each release. The release workflow copies the section of the release's tag into
 the release notes. The same history is on the [wiki](https://github.com/DukeCamembert/opentdlm/wiki/Version-history).
 
+## v0.1.5 (2026-12-24)
+
+### Improvements over the original
+
+- **Autosave.** The career is saved into the save in use after every race (every mode but the
+  demo) and when you quit. The game remembers which save that is and loads it at startup. In the
+  24 Hours the race is also saved at every pit stop; Amateur and Professional resume it, and a
+  finished 24 Hours deletes it.
+- **Car setup in `lemans.ini`.** The setup block of `lemans.ini` is read at startup and written on
+  exit, and it always keeps your own car setup. The original could store there a setup imposed by
+  a cup.
+- **Challenge ribbon.** The ribbon moves once per race step (30 per second). It used to move once
+  per drawn frame, so it changed lines too fast at high frame rates.
+
+### Launcher
+
+- **Update check when it opens.** The launcher looks for a newer release on GitHub when it opens,
+  as the setup already did, and shows a notice with **See what's new** if there is one. Without
+  internet it shows nothing and works as usual. **Check for Updates** still checks on request.
+
+### Fixes
+
+- **Car codes.** The four car codes now open the test race at Le Mans, as in the original. Every
+  test race, the Test Car included, draws the practice sky.
+- **Weather.** A race with no weather of its own keeps the weather of the previous race, as in the
+  original.
+- **Rain trail.** In rain, the cars leave the original's spray of drops behind their wheels.
+- **Opponents' view.** Each opponent keeps its own view, which the outside camera uses.
+- **Particles and impacts** happen in the same order as in the original, inside each car's step.
+- **Challenge.** The top strip is drawn under the panels, icons and ribbon, as in the original.
+- **Defaults without `lemans.ini`**, read from the original: traction control on, fuel 1.0, volumes
+  at the maximum, 40 sound channels when no sound device is found.
+- **The car setup in the save** is kept as in the original.
+- **Car recovery** uses the lowest point of the track, read from the track file as the original
+  does.
+- **Laps.** The lap and sector lines are always the track's own points, as in the original.
+- **Footers.** The help line at the bottom of the Controller Options and Calibration screens
+  follows the selected line, as in the original.
+
+### Recording helpers
+
+- `LM24_AI_PLAYER=1` lets the AI drive your car. `LM24_CAM_CAR=1` makes Page Down / Page Up change
+  the car the TV cameras follow, and Home goes back to yours. F10 hides and shows the race HUD;
+  `LM24_NO_HUD=1` starts the race without it.
+
+### Viewer
+
+- **Position.** A readout of the camera's position.
+
 ## v0.1.4 (2026-12-22)
 
 ### Improvements over the original

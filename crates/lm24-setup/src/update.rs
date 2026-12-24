@@ -1,5 +1,6 @@
-//! Checking for a newer Open TDLM, only when the installer opens or when *Check for Updates* is
-//! pressed in the launcher. Nothing runs in the background and the game itself never goes online.
+//! Checking for a newer Open TDLM, only when the installer or the launcher opens, or when *Check for
+//! Updates* is pressed in the launcher. The check runs once on its own thread while the window is
+//! open; nothing stays in the background and the game itself never goes online.
 //!
 //! 1. [`check`] asks GitHub for the latest published release of `DukeCamembert/opentdlm` (drafts and
 //!    pre-releases are not returned) and compares its tag with this program's version.

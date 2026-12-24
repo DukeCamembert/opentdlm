@@ -145,9 +145,11 @@ impl Wizard {
     }
 
     /// Starts the update check once: on the Welcome page of an installer that carries the game,
-    /// and on the Update page.
+    /// when the launcher opens, and on the Update page.
     fn maybe_check_for_update(&mut self, ctx: &egui::Context) {
-        let wanted = (self.page == Page::Welcome && self.game.is_some()) || self.page == Page::Update;
+        let wanted = (self.page == Page::Welcome && self.game.is_some())
+            || self.page == Page::Launcher
+            || self.page == Page::Update;
         let mut state = self.update.lock().unwrap();
         if !wanted || !matches!(*state, UpdateCheck::NotStarted) {
             return;
@@ -165,6 +167,23 @@ impl Wizard {
     }
 
     /// The newer release found, if any.
+    /// The notice of a newer release (Welcome and Launcher pages); *See what's new* opens the
+    /// Update page, which goes back to `back`.
+    fn newer_release_notice(&mut self, ui: &mut egui::Ui, back: Page) {
+        let Some(r) = self.newer_release() else { return };
+        ui.add_space(12.0);
+        egui::Frame::new().fill(theme::NIGHT).corner_radius(4).inner_margin(10).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.colored_label(theme::CREAM, format!("A newer version of Open TDLM is available: {}.", r.version));
+                if ui.button("See what's new").clicked() {
+                    self.update_back = Some(back);
+                    self.page = Page::Update;
+                }
+            });
+        });
+    }
+
     fn newer_release(&self) -> Option<update::Release> {
         match &*self.update.lock().unwrap() {
             UpdateCheck::Done(update::Found::Newer(r)) => Some(r.clone()),
@@ -285,19 +304,7 @@ impl Wizard {
                          the project's Releases page.",
                     );
                 }
-                if let Some(r) = self.newer_release() {
-                    ui.add_space(12.0);
-                    egui::Frame::new().fill(theme::NIGHT).corner_radius(4).inner_margin(10).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.colored_label(theme::CREAM, format!("A newer version of Open TDLM is available: {}.", r.version));
-                            if ui.button("See what's new").clicked() {
-                                self.update_back = Some(Page::Welcome);
-                                self.page = Page::Update;
-                            }
-                        });
-                    });
-                }
+                self.newer_release_notice(ui, Page::Welcome);
             }
             Page::Folder => {
                 theme::heading(ui, "Install folder");
@@ -471,6 +478,8 @@ impl Wizard {
                     ui.add_space(8.0);
                     ui.colored_label(theme::RED_LIGHT, format!("{} is not next to this program.", install::GAME_EXE));
                 }
+                // The check started when the launcher opened; a failure (offline) shows nothing here.
+                self.newer_release_notice(ui, Page::Launcher);
             }
             Page::Update => {
                 theme::heading(ui, "Updates");
@@ -639,8 +648,8 @@ impl Wizard {
                         if ui.add(theme::secondary("Not now")).clicked() {
                             match self.update_back {
                                 Some(back) => {
-                                    if back == Page::Welcome {
-                                        // Hides the notice on the Welcome page.
+                                    if matches!(back, Page::Welcome | Page::Launcher) {
+                                        // Hides the notice on the Welcome or Launcher page.
                                         *self.update.lock().unwrap() = UpdateCheck::Done(update::Found::UpToDate);
                                     }
                                     self.page = back;

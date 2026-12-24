@@ -61,8 +61,9 @@ published with each release. Without FFmpeg the game runs without videos.
 
 ### Updating
 
-The setup checks for a newer release when it opens. The launcher's **Check for Updates** does the
-same on request. If one exists and you agree, it downloads `OpenTDLM-Setup.exe` from this project's
+The setup and the launcher check for a newer release when they open; if there is one, they show a
+notice with **See what's new**. The launcher's **Check for Updates** checks again on request. Without
+internet the check fails quietly and the launcher works as usual. If one exists and you agree, it downloads `OpenTDLM-Setup.exe` from this project's
 GitHub Releases page, checks it against the release's `SHA256SUMS` and opens it.
 
 ### The launcher

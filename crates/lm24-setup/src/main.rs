@@ -7,7 +7,7 @@
 //! - `lm24-setup --launcher` (the installed shortcuts) opens the launcher: *Play* starts the game
 //!   next to it, *Check for Updates* looks for a newer release on GitHub and, if the player agrees,
 //!   downloads and starts its installer ([`update`]). `--check-update` goes straight to the check.
-//!   The installer also looks when it opens. Nothing else goes online.
+//!   The installer and the launcher also look when they open. Nothing else goes online.
 //! - `lm24-setup --pack <game.exe> <OpenTDLM-Setup.exe> [<path>=<file>]...` builds the release
 //!   installer: this program with the game appended, plus each extra file (FFmpeg, the licence
 //!   texts), installed at `<path>` inside the install folder ([`payload`]).

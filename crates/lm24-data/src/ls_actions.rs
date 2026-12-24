@@ -271,14 +271,14 @@ pub const CONTROLS: &[Controller] = &[
         write: "`0x007062fc`, `0x00706300`, `0x00706304` (`i32`), \
                   `0x00706308/.09/.0a` (**bytes**), `0x0070630c`, `0x00706310`, \
                   `0x00706314` (`i32`)",
-        when: "in the race (the look of a waterfall)",
+        when: "only `0x00706300`/`0x00706304` have a reader (`0x4065e5`/`0x4065c7`: the size of particle `0x3e4`, which no code creates); the other 7 have none. No `.ls` uses this command: dead data",
         scope: Scope::General,
     },
     Controller {
         name: "WATERFALL",
         shape: Shape::Fixed(&[Int, Int, Int]),
         write: "`(&0x00706318)[0x00706460 * 0xc]` and +4/+8 (**max. 4**; the 5th does a `return`)",
-        when: "in the race (positions of the waterfalls)",
+        when: "— **no reader**: the table `0x00706318` is only referenced here and the count `0x00706460` is only read by this command; no `.ls` uses it",
         scope: Scope::General,
     },
     Controller {
@@ -301,35 +301,35 @@ pub const CONTROLS: &[Controller] = &[
         name: "FIRE14",
         shape: Shape::Fixed(&[]),
         write: "`0x006fd7e0 = 1`",
-        when: "in the race (effect of car no. 14)",
+        when: "— **no reader** in `lemans.exe` (only writes: this command and the resets `0x420a88`/`0x4231ff`); dead data",
         scope: Scope::General,
     },
     Controller {
         name: "BELOW14",
         shape: Shape::Fixed(&[]),
         write: "`0x006fd408 = 1`",
-        when: "in the race",
+        when: "— **no reader** in `lemans.exe` (only writes: this command and the resets `0x420a8f`/`0x423206`); dead data",
         scope: Scope::General,
     },
     Controller {
         name: "BELOW15",
         shape: Shape::Fixed(&[]),
         write: "`0x006fd409 = 1`",
-        when: "in the race",
+        when: "— **no reader** in `lemans.exe` (only writes: this command and the resets `0x420a96`/`0x42320d`); dead data",
         scope: Scope::General,
     },
     Controller {
         name: "DARK14",
         shape: Shape::Fixed(&[]),
         write: "`0x0070628c = 1`",
-        when: "in the race",
+        when: "— **no reader** in `lemans.exe` (only writes: this command and the resets `0x420a9d`/`0x423214`); dead data",
         scope: Scope::General,
     },
     Controller {
         name: "LIT15",
         shape: Shape::Fixed(&[]),
         write: "`0x0070628d = 1`",
-        when: "in the race",
+        when: "— **no reader** in `lemans.exe` (only writes: this command and the resets `0x420aa4`/`0x42321b`); dead data",
         scope: Scope::General,
     },
     Controller {

@@ -226,9 +226,6 @@ pub struct ProgressConfig {
     pub race_laps: i32,
     /// `DAT_006c1aa8`: the length of a lap (used in the total distance).
     pub track_length: i32,
-    /// The test on `DAT_006ea990` that lets `+0x253c` rise at gate 0 (`DAT_006ea990 < 1 || 2 <
-    /// DAT_006ea990`).
-    pub update_lap_started: bool,
     /// The car is the player's (`DAT_004bd988`): only it updates the best time and gets message
     /// `0x9e` of gate 4 (with the leaving-pits flag).
     pub is_player: bool,
@@ -245,7 +242,6 @@ impl Default for ProgressConfig {
         Self {
             race_laps: 1,
             track_length: 0,
-            update_lap_started: true,
             is_player: false,
             pits_on: false,
             race_time_limit: -1,
@@ -367,8 +363,10 @@ pub fn gate_hit(
         if car.lap_penalty > 0 {
             car.lap_penalty -= 1;
         }
-        // The rise of `+0x253c` is behind the test on `DAT_006ea990` (the session type).
-        if cfg.update_lap_started && car.lap_started < car.sim.lap {
+        // The rise of `+0x253c` is behind the test `DAT_006ea990 < 1 || 2 < DAT_006ea990`. The
+        // `.exe` only writes 0 to that field and screen 28 writes 10; 1 and 2 come only from the
+        // Replays screen, which the original cannot reach. The test is always true.
+        if car.lap_started < car.sim.lap {
             // Gates 1 and 2 count again (`+0x208c..e = 0`, `0x47c541..0x47c551`).
             car.sector_done = [false; 3];
             // The player's best time (`+0x24f0`), `0x47c697..0x47c6c7`: no check on the time (a lap

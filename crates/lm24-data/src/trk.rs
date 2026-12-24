@@ -159,14 +159,16 @@ pub struct CellRecord {
     /// The mesh data (may be empty: the cell has no geometry).
     pub payload: std::ops::Range<usize>,
     /// The regions of the cell (`cell+0x40`): the `u32` `ReadTrackMeshRecords` reads after the
-    /// mesh.
+    /// mesh. After it come the id (`0x456c8f`) and the 2nd `u32` (`0x456cb3`) of the next record,
+    /// so `+0x40` sits 12 bytes before what this module counts as the start of the next record.
     pub regions: Option<u32>,
 }
 
 /// The byte of the cell record that says whether it has a mesh (`1`) or is empty (`0xff`),
 /// `ReadTrackMeshRecords` `0x455fa0`.
 pub const CELL_FLAG_OFFSET: usize = 0x21;
-/// From `cell+0x40` to the start of the next record: `+0x40` (4), the counter (4) and the 0 (4).
+/// From `cell+0x40` to the start of the next record: `+0x40` (4), and the id (4) and the 2nd `u32`
+/// (4) of the header of the next record.
 pub const CELL_FROM_REGIONS_NEXT: usize = 12;
 
 impl CellRecord {
@@ -470,6 +472,28 @@ impl TrkFile {
             read(m.start - 4) + root[1],
             m.unknown0 + root[2],
         ])
+    }
+
+    /// **The minimum y of the track** (`DAT_006fb758`, in `u`): `LoadTrackData` sets it to
+    /// `0x7fff` (`0x4548e3`) and `ReadTrackMeshRecords` lowers it to `local y of the record + i16
+    /// [mesh+0xcc]`, with the `y` **before** adding the parent's, in two places: the record with
+    /// marker **1** (the cell, `0x456aa8`/`0x456abd`) and the one with marker **4** (a mesh with a
+    /// matrix, `0x45691b`/`0x456936`); the 3rd write (`0x456c89`) only stores the same value again.
+    /// The cars also go through that function (`FUN_00453a10`, called at `0x422f32` after
+    /// `LoadTrackData`), but `lmcars.trk` only has records with marker 2. None of the 14 tracks nor
+    /// `lmcars.trk` has records with marker 4, so only the cells count. The `+0xcc` of the track
+    /// mesh is the 3rd `i16` of the box that `FUN_00453ac0` reads into `+0xc8..+0xd2`:
+    /// [`CellMesh::bounds`]`[2]`, the `min y`. `CarDynamics` flags the recovery when `car y >> 6 <
+    /// this − 0x2e4` (`0x4745cf`).
+    pub fn track_min_y(&self) -> i32 {
+        let b = &self.data;
+        let read = |o: usize| i32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        self.cell_records()
+            .iter()
+            .filter_map(|c| c.mesh(b))
+            .filter(|m| m.start >= 4)
+            .map(|m| read(m.start - 4) + i32::from(m.bounds[2]))
+            .fold(0x7fff, i32::min)
     }
 
     /// The cell `(line, column)`.

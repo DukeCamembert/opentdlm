@@ -1106,6 +1106,11 @@ pub struct Race {
     pub ai_drives_player: bool,
     /// `DAT_004bc816`: the replay is playing ([`crate::replay`]).
     pub replay_4bc816: bool,
+    /// **Debug (`LM24_CAM_CAR=1`, not in the original):** the camera car chosen with Page Up / Page
+    /// Down (the index in table `DAT_004bd410`). With it, `DemoCamera` (the TV cameras) follows that
+    /// car as in the replay; `None` = the player's camera. The idea is that of the "debug camera" of
+    /// `RaceFrame` (`DAT_006ee0dc`, the swap of `DAT_004bc634`), which the original cannot reach.
+    pub debug_tv_camera: Option<usize>,
     /// The player finished the race ([`Race::car_race_end`]); the restart clears it.
     pub finished_race: bool,
     /// The AI driver of the player (created on the first step with [`Race::ai_drives_player`]).
@@ -1517,6 +1522,7 @@ impl Race {
             with_body: Vec::new(),
             track: String::new(),
             ai_drives_player: false,
+            debug_tv_camera: None,
             finished_race: false,
             replay_4bc816: false,
             player_driver: None,
@@ -1863,7 +1869,8 @@ impl Race {
     }
 
     /// The start of the TRACK: the grid computed by the game ([`lm24_engine::grid`]: `FUN_00420fa0`
-    /// + `FUN_00421470`). Returns the point and the direction in world units.
+    /// + `FUN_00421470`). Returns the point and the direction in world units. The branch without the
+    /// `.trk` grid returns the `.ls` point, but it cannot be reached: the 14 tracks have the table.
     fn node_start(
         path: &TrackPath,
         point_ls: [f32; 3],
@@ -1990,9 +1997,11 @@ impl Race {
                 direction_ls[1]
             );
         }
-        // The measured wheel axles (the same adjustment for every mode).
         let mut cfg = simulation::car_config(root, car_name);
-        simulation::adjust_axes_wheels(&mut cfg, &wheels);
+        // `DAT_006fb758` (the minimum y of the track) that `CarDynamics` uses for the recovery.
+        if let Some(y) = simulation::track_min_y(root, &world.track.name) {
+            cfg.recovery_base = y;
+        }
         // The model of each opponent (`FUN_00489240` per `CAR LMCARnn`), loaded once per model.
         let player_id = lm24_engine::grid::name_id(car_name);
         let mut by_id: std::collections::HashMap<
@@ -2266,7 +2275,6 @@ impl Race {
             &ls,
             start,
             race_laps,
-            self.path.from_trk,
             self.path.node_track.clone(),
         ) else {
             println!(
@@ -3671,6 +3679,22 @@ impl Race {
     /// There is no player car (`DAT_004bd988 == 0`, kind 8; [`SessionGrid::without_player`]).
     pub fn without_player(&self) -> bool {
         self.session_grid.without_player
+    }
+
+    /// `DemoCamera` owns the view: without a player (the demo), in the replay, or with the car of
+    /// the debug camera ([`Self::debug_tv_camera`]).
+    pub fn demo_camera_active(&self) -> bool {
+        self.without_player() || self.replay_4bc816 || self.debug_tv_camera.is_some()
+    }
+
+    /// **Debug:** moves the camera car to the next (`step` = 1) or the previous (−1) of the table;
+    /// from the player's camera it starts at the player. Returns the chosen index.
+    pub fn switch_camera_car(&mut self, step: i32) -> usize {
+        let n = self.n_in_table().max(1) as i32;
+        let current = self.debug_tv_camera.unwrap_or(self.player_index_in_table) as i32;
+        let new = (current + step).rem_euclid(n) as usize;
+        self.debug_tv_camera = Some(new);
+        new
     }
 
     /// How many cars table `DAT_004bd410` has (`DAT_006c235c`): the AI ones and, if any, the
@@ -6090,6 +6114,22 @@ mod tests {
         }
         println!("0x08 cleared at node {}", c.ai[0].car.node);
         assert_eq!(c.ai[0].ai.bits_1ea0 & lm24_engine::pits::GO_TO_LANE, 0, "node {}", c.ai[0].car.node);
+    }
+
+    #[test]
+    fn debug_camera_switches_car_and_wraps_the_table() {
+        let Some(mut c) = real_race(3) else {
+            return;
+        };
+        assert!(!c.demo_camera_active());
+        let n = c.n_in_table();
+        let j = c.player_index_in_table;
+        assert_eq!(c.switch_camera_car(1), (j + 1) % n);
+        assert!(c.demo_camera_active());
+        c.debug_tv_camera = Some(0);
+        assert_eq!(c.switch_camera_car(-1), n - 1);
+        c.debug_tv_camera = None;
+        assert!(!c.demo_camera_active());
     }
 
     #[test]

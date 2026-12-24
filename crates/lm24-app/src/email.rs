@@ -1254,8 +1254,10 @@ mod tests {
 
     fn menus_in_box() -> Menus {
         let mut m = Menus::default();
-        m.campaign.new_season(1, &mut m.game.attract_prng);
-        m.campaign.region = 0;
+        // Empty career: *New* does not call FUN_100201c0 (FUN_1004c660 case 0); the offers are born
+        // at the profile start (FUN_1001c7e0, frontend_init 0x10019b87), which runs it in both
+        // careers.
+        m.campaign.profile_start(&mut m.game.attract_prng);
         m.go_to(frontend::CHAMPIONSHIP);
         m.mut_block().selected = 0;
         m.run_step(Input::Confirm); // New Endurance → 28 (FUN_1004c660)

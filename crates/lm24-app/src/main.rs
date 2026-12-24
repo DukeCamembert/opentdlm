@@ -10,6 +10,10 @@
 //! - `LM24_NO_MENUS=1`: goes straight to the race; `LM24_TRACK=<n>` and `LM24_CAR=<LMCARnn>` choose
 //!   the track and the car.
 //! - `LM24_CAM_FREE=1`: the debug camera (arrows and `WASD` move the view instead of the car).
+//! - `LM24_AI_PLAYER=1` (debug): the AI drives the player's car for the whole session.
+//! - `LM24_CAM_CAR=1` (debug): Page Down / Page Up make the TV cameras follow another car; Home goes
+//!   back to the player's camera.
+//! - `LM24_NO_HUD=1` (debug): the race starts without the HUD; F10 hides and shows it.
 //!
 //! The default keys are those of the original ([`input::GAME_KEYS`]): `A` accelerates, `Z` brakes,
 //! the left and right arrows steer, `S`/`X` change gear and `Insert` changes the view.

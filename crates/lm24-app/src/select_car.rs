@@ -1438,7 +1438,7 @@ mod tests {
             a: 49
         }));
         assert!(c.contains(&Element::Sprite {
-            id: 38,
+            id: 27, // traction starts on (`+0x20e7c = 1`, `FUN_10019140`)
             off: true,
             x: 280,
             y: 215

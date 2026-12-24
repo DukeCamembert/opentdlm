@@ -71,7 +71,11 @@ pub const ENGINE_FORCE_MIN: i32 = 9;
 /// The recovery timer that sends the car to the repositioner: `+0x25d4 >= 0xb4` (180 steps),
 /// `CarDynamics` `0x474994`.
 pub const RECOVERY_TIMER: i32 = 0xb4;
-/// The number of entries of the gear ratio table (`+0x2120 + gear*4`, read by `AiDrive`).
+/// The number of entries of the gear ratio table (`+0x2120 + gear*4`, read by `AiDrive`
+/// `0x42e0a8` and by `PlayerDrive`). `FUN_00486360` writes **7**: `+0x2120` (reverse,
+/// `0xfffec230`) and `+0x2124..+0x2138` (the 6 gears). The gear never goes above 6: the manual box
+/// only shifts up with `0 < g < 6` and the AI likewise (`m < 6`). The 8th entry (`0`) is only slack
+/// for the index and is never read on the race path.
 pub const GEAR_SLOTS: usize = 8;
 
 //
@@ -707,10 +711,12 @@ pub struct CarConfig {
     /// `DAT_006fb76c`: the limit of the tyre puncture accumulator (`CarDynamics` `0x473f18`).
     pub wheel_air_factor: i32,
     /// `DAT_006fb750`: the multiplier of `+0x8` when the state is 4 (spin; `CarDynamics`
-    /// `0x473ea6`).
+    /// `0x473e9b`). **0:** its only writer is `IPolygons_BEGIN` (`0x4574f8`, `XOR ECX,ECX`), so the
+    /// branch never multiplies.
     pub spin_bias_factor: i32,
-    /// `DAT_006fb758`: the base of the "fell too low" threshold (`CarDynamics` `0x4745cf`); the
-    /// effective threshold is `DAT_006fb758 − 0x2e4`.
+    /// `DAT_006fb758`: **the minimum y of the track** (`TrkFile::track_min_y`): the recovery is
+    /// flagged when `y >> 6 < DAT_006fb758 − 0x2e4` (`0x4745cf`/`0x4745d4`). The race sets it when
+    /// it builds the cars (`Race::from_world`, `ModelPieces::from_car`).
     pub recovery_base: i32,
     /// `+0x2118`: the normal coefficient of the aerodynamic downforce (`0x474875`).
     pub engine_force_coef: i32,
@@ -722,33 +728,16 @@ pub struct CarConfig {
     /// `+0x2158`: the gain of the lateral torque (`0x474939`).
     pub lateral_gain: i32,
     /// `DAT_006f57f0`: the coefficient of the rear tyres in the lateral torque (`CarDynamics`
-    /// `0x4748ef`).
+    /// `0x4748ef`): `0xC00` (`FUN_00455320`; CE 2026-10-16).
     pub diff_back_coef: i32,
-    /// `DAT_006fb780`: the coefficient of the front tyres (`0x4748ff`).
+    /// `DAT_006fb780`: the coefficient of the front tyres (`0x4748ff`): `13 000` (`FUN_00455320`;
+    /// CE 2026-10-16).
     pub diff_front_coef: i32,
     /// The gear ratio table (`+0x2120 + gear*4`), from the `.car`.
     pub gear_ratios: [i32; GEAR_SLOTS],
-    /// `DAT_006f57f4`: the coefficient of the fuel consumption (`AiDrive` `0x42e559`).
-    pub engine_consumption_coef: i32,
     /// An EXTENSION of the model, not in `CarDynamics`: how much the throttle pulls the car
     /// forwards per step. 0 switches it off.
     pub traction_coef: i32,
-
-    // -- geometry of the STEERING model (the wheels): belongs to the wheel force model of
-    // `lm24_engine::sim`, not to the original
-    /// The distance from the centre to the front axle, in `u`: `+207` on `LMCAR01`.
-    pub axis_front: i32,
-    /// The distance from the centre to the rear axle, in `u`: `231` on `LMCAR01`.
-    pub axis_behind: i32,
-    /// The cornering stiffness of the front axle (of the MODEL): the lateral force per radian of
-    /// slip angle.
-    pub curve_stiffness: i32,
-    /// The cornering stiffness of the rear axle (of the MODEL; see [`Self::curve_stiffness`]).
-    pub curve_stiffness_behind: i32,
-    /// The ceiling of the lateral force of ONE wheel (of the MODEL), in `u`/step².
-    pub lateral_max_force: i32,
-    /// The yaw inertia (of the MODEL), in `u²`: `(front+rear)²/12` (a uniform rod).
-    pub yaw_inertia: i32,
 }
 
 impl Default for CarConfig {
@@ -765,16 +754,7 @@ impl Default for CarConfig {
             diff_back_coef: ONE,
             diff_front_coef: ONE,
             gear_ratios: [ONE; GEAR_SLOTS],
-            engine_consumption_coef: 0,
             traction_coef: 0,
-            // The geometry of `LMCAR01`: front `+207`, rear `231`.
-            axis_front: 207,
-            axis_behind: 231,
-            // The steering MODEL: calibrated, not from the original.
-            curve_stiffness: 18,
-            curve_stiffness_behind: 24,
-            lateral_max_force: 3,
-            yaw_inertia: (207 + 231) * (207 + 231) / 12,
         }
     }
 }

@@ -749,7 +749,7 @@ mod tests {
         assert_eq!(
             t.translate("Speedo", 5),
             "Speedo",
-            "engine bridge: no table"
+            "internal label, never drawn alone: no table"
         );
     }
 }

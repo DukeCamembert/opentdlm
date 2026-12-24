@@ -2570,14 +2570,18 @@ pub struct CarAdjustments {
 }
 
 impl Default for CarAdjustments {
+    /// The defaults without `lemans.ini`: `FUN_10019140` (the 1st `frontend_init`) sets `+0x20e64 =
+    /// 1`, `+0x20e68 = 1.0`, `+0x20e6c = 1`, `+0x20e74 = 0`, `+0x20e78 = 1`, `+0x20e7c = 1` (traction
+    /// **on**) and `+0x20e80 = 0`; the box `+0x20e70` keeps the `0` of the `RtlZeroMemory` of the
+    /// exe's `Globals_BEGIN` (`0x6eae24 = 0`).
     fn default() -> Self {
         Self {
             box_: Transmission::Automatic,
-            traction_control: false,
+            traction_control: true,
             brake_assist: false,
             speedometer: Speedometer::Kmh,
             tires: Tires::Soft,
-            fuel: 0.5,
+            fuel: 1.0,
             downforce: Downforce::Mean,
             direction: Direction::Normal,
         }
@@ -2945,12 +2949,12 @@ impl Game {
     /// overwrites them and the return restores them (`FUN_1001c770`); here the player's settings
     /// are never overwritten.
     pub fn race_tuning(&self) -> RaceTuning {
-        let a = &self.adjustments;
+        let [tires, fuel, downforce, direction] = self.player_tuning();
         let mut r = RaceTuning {
-            tires: a.tires as u32,
-            fuel: a.fuel,
-            downforce: a.downforce as u32,
-            direction: Direction::ALL.iter().position(|d| *d == a.direction).unwrap_or(1) as u32,
+            tires,
+            fuel: f32::from_bits(fuel),
+            downforce,
+            direction,
         };
         let test_car = self.session_kind == 0 && self.fields.c78 == 1;
         let fixed = match self.session_kind {
@@ -2969,7 +2973,71 @@ impl Game {
         if by_rain {
             r.tires = rain_tires(r.tires, self.rain_20e60);
         }
+        // The start of `frontend_exit` (`FUN_1001a370`): fuel `0.0` → `0x3e4ccccd` (0.2).
+        if r.fuel == 0.0 {
+            r.fuel = f32::from_bits(0x3e4c_cccd);
+        }
         r
+    }
+
+    /// **The first 8 `u32` of the `0x50` block of `lemans.ini`** (`+0x20e64..+0x20e80`: tyres, fuel
+    /// as `f32` bits, downforce, box, speedometer, steering, traction, brake), as `FUN_10018cf0`
+    /// writes them from the live memory. **Improvement:** they are always the player's. The original
+    /// also writes at the end of `frontend_exit` (`0x1001a659`), with the gate open, when the live
+    /// memory still holds the tuning the race imposes (`FUN_1001c770` only restores it on the
+    /// return): closing the game in the middle of a cup left the cup's tuning in `lemans.ini` (and a
+    /// fuel of 0 turned into 0.2), which the next start read as the player's.
+    pub fn tuning_block(&self) -> [u32; 8] {
+        let a = &self.adjustments;
+        let [tires, fuel, downforce, direction] = self.player_tuning();
+        [
+            tires,
+            fuel,
+            downforce,
+            a.box_ as u32,
+            a.speedometer as u32,
+            direction,
+            u32::from(a.traction_control),
+            u32::from(a.brake_assist),
+        ]
+    }
+
+    /// **The inverse of [`Game::tuning_block`]**: `FUN_100186d0` reads the 11 `u32` of the `0x50`
+    /// block into `+0x20e64..` at start; here the 8 the rewrite keeps in [`Game::adjustments`] (the
+    /// `+0x20e84/88/8c` have no field and the profile writes back the ones it read). Box,
+    /// speedometer, traction and brake: `≠ 0` switches on. **Deviation:** an index outside the list
+    /// (tyres > 3, downforce or steering > 2), which the original never writes, leaves the setting
+    /// as it was instead of indexing out of bounds.
+    pub fn apply_tuning_block(&mut self, b: &[u32]) {
+        let a = &mut self.adjustments;
+        let Some(b) = b.get(..8) else { return };
+        if let Some(&t) = Tires::ALL.get(b[0] as usize) {
+            a.tires = t;
+        }
+        a.fuel = f32::from_bits(b[1]);
+        if let Some(&d) = Downforce::ALL.get(b[2] as usize) {
+            a.downforce = d;
+        }
+        a.box_ = if b[3] != 0 { Transmission::Manual } else { Transmission::Automatic };
+        a.speedometer = if b[4] != 0 { Speedometer::Mph } else { Speedometer::Kmh };
+        if let Some(&d) = Direction::ALL.get(b[5] as usize) {
+            a.direction = d;
+        }
+        a.traction_control = b[6] != 0;
+        a.brake_assist = b[7] != 0;
+    }
+
+    /// **The 4 live fields of the tuning** (`+0x20e64/68/6c/78`, the fuel as `f32` bits), as
+    /// `FUN_1001c720` copies them into [`Championship::saved_tuning`]. In the rewrite the live state
+    /// is always that of [`Game::adjustments`]: the tuning the race imposes is in [`RaceTuning`].
+    pub fn player_tuning(&self) -> [u32; 4] {
+        let a = &self.adjustments;
+        [
+            a.tires as u32,
+            a.fuel.to_bits(),
+            a.downforce as u32,
+            Direction::ALL.iter().position(|d| *d == a.direction).unwrap_or(1) as u32,
+        ]
     }
 
     /// The `0x6eae14` a race ended with stays in `+0x20e60` (the same memory): the next race that
@@ -4227,6 +4295,14 @@ pub struct Championship {
     /// The 3 flags of extra offers at the end of the tail (`DAT_1024e1c4/c8/cc`): screen 35 uses
     /// all three, 34 the third and 29 the second.
     pub extra_offers: [bool; 3],
+    /// **The player's saved tuning** (`tail+0x320/324/328/334` = `DAT_1024e198/19c/1a0/1ac`): the
+    /// raw `u32` of the tyres, the fuel (`f32`), the downforce and the steering. `FUN_1001c720`
+    /// copies them from the live state (`+0x20e64/68/6c/78`) at the start of each race opened from
+    /// the menus ([`Game::player_tuning`]); `FUN_100186d0` writes them from the `lemans.ini` it
+    /// read; they start at 0. The `.sav` stores them and loading restores them, but the game never
+    /// uses them again (`FUN_1001c770` only copies them back on the return from the race, after
+    /// `FUN_1001c720` has written them). *New Game* (`FUN_1001c7e0`) does not touch them.
+    pub saved_tuning: [u32; 4],
     /// The unlocked cars of each stage: bytes `+0x01..+0x0A` of the same record (`0` = empty). The
     /// list of screen 11 joins those of the open stages ([`arcade_cars`]).
     pub unlocked_cars: [[u8; CARS_PER_STAGE]; STAGES],
@@ -4243,6 +4319,10 @@ pub struct Championship {
     /// [`Menus`]; not stored in the `.sav`.
     pub language: u8,
 }
+
+/// Where [`Championship::saved_tuning`] is inside the tail of block 2: tyres, fuel, downforce and
+/// steering (`DAT_1024e198/19c/1a0/1ac − 0x1024de78`).
+const TAIL_TUNING: [usize; 4] = [0x320, 0x324, 0x328, 0x334];
 
 /// How many stages the tail of the `.sav` has (`FUN_1001f460`: 12 open + 6 closed).
 pub const STAGES: usize = 18;
@@ -4310,6 +4390,7 @@ impl Default for Championship {
             done_stages: [false; STAGES],
             open_stages: [false; STAGES],
             extra_offers: [false; 3],
+            saved_tuning: [0; 4],
             unlocked_cars: [[0; CARS_PER_STAGE]; STAGES],
             language: 0,
         }
@@ -4467,6 +4548,11 @@ impl Championship {
         if let Some(f) = lm24_data::saves_and_replays::tail_offer_flags(tail) {
             c.extra_offers = f.map(|v| v != 0);
         }
+        for (i, &o) in TAIL_TUNING.iter().enumerate() {
+            if let Some(b) = tail.get(o..o + 4) {
+                c.saved_tuning[i] = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            }
+        }
         for k in 0..STAGES {
             let o = RECORD_STAGE + k * STEP_STAGE;
             c.done_stages[k] = tail.get(o + DONE_STAGE).is_some_and(|&b| b != 0);
@@ -4620,6 +4706,10 @@ impl Championship {
         for (i, &v) in self.extra_offers.iter().take(TAIL_OFFER_FLAG_COUNT).enumerate() {
             let o = tail + TAIL_OFFER_FLAGS_OFFSET + i * 4;
             b[o..o + 4].copy_from_slice(&u32::from(v).to_le_bytes());
+        }
+        // The saved tuning (`FUN_1001c720`): also memory of block 2.
+        for (&o, v) in TAIL_TUNING.iter().zip(self.saved_tuning) {
+            b[tail + o..tail + o + 4].copy_from_slice(&v.to_le_bytes());
         }
         b
     }
@@ -5667,15 +5757,19 @@ pub fn voice_limit(channels: u32) -> Option<usize> {
 }
 
 impl Default for SoundOptions {
-    /// Default values (the original reads them from `lemans.ini`).
+    /// The defaults without `lemans.ini` and without devices: device `+0x20c58 = 0` and the three
+    /// volumes `+0x20c5c/60/64 = 1.0` (`FUN_10019140`); the channels `+0x20c68 = 0x28` (40) from the
+    /// exe's `Globals_BEGIN` (`0x6eac1c`). Each device the enumeration (`FUN_1002c4a0`) finds
+    /// changes the channels to 32 (≤ 32 free hardware buffers) or 64: see
+    /// `profile::apply_defaults`.
     fn default() -> Self {
         Self {
             devices: Vec::new(),
             device: 0,
-            sound_volume: 0.8,
-            music_volume: 0.8,
-            commentary_volume: 0.8,
-            channels: 32,
+            sound_volume: 1.0,
+            music_volume: 1.0,
+            commentary_volume: 1.0,
+            channels: 40,
             music_origin: MusicOrigin::AudioCd,
             cd_readers: Vec::new(),
             cd_reader: None,
@@ -7263,6 +7357,12 @@ impl Menus {
 
     /// Opens the race gate from `origin` (writes the fields and then `+0x1c = 3`).
     pub fn open_door(&mut self, origin: RaceOrigin, p: &mut Vec<Request>) {
+        // `FUN_1001c720` opens the 10 gates of these paths (`0x1001f574`, `0x100223f3`,
+        // `0x10024162`, `0x1004d1da`, `0x10054464`, `0x1003ce3c` and the 4 car codes); not the demo
+        // nor *Load … Le Mans* (`FUN_1003eb20`).
+        if !self.game.atrativo && origin != RaceOrigin::ResumeLeMans {
+            self.campaign.saved_tuning = self.game.player_tuning();
+        }
         self.game.open_race(origin);
         if matches!(origin, RaceOrigin::SelectTrack) {
             // The end of `FUN_1003cd40` puts the *Time* line back in `+0x20e58` (the `= 0` of
@@ -7351,6 +7451,9 @@ impl Menus {
     /// The qualifying gate (`+0x1c = 3` at the end of `FUN_10021a70`, screen 40, and of
     /// `FUN_10024430`, screen 16): the fields are already written; `frontend_exit` chooses the sky.
     fn open_qualifying(&mut self, p: &mut Vec<Request>) {
+        // `FUN_1001c720` at the start of `FUN_10021a70` (`0x10021a73`) and of `FUN_10024430`
+        // (`0x10024432`).
+        self.campaign.saved_tuning = self.game.player_tuning();
         self.game.sky_is_24h_rain();
         if matches!(self.game.session_kind, 9 | 10) {
             self.championship_sky();
@@ -9204,6 +9307,7 @@ impl Menus {
                 self.campaign = Championship {
                     seasons: self.campaign.seasons,
                     extra_offers: self.campaign.extra_offers,
+                    saved_tuning: self.campaign.saved_tuning,
                     language: self.options.language,
                     ..Championship::default()
                 };
@@ -9511,7 +9615,10 @@ pub struct Footer {
 impl Menus {
     /// Which footer the drawing of the current screen writes, in the current language
     /// (`DAT_1024f0c0`). Most screens use *Up/Down - Move Menu* on the left and *Enter - Select* on
-    /// the right; the exceptions are below.
+    /// the right; the exceptions are below. All the drawings were read (the calls to
+    /// `FUN_10012560`): the screens without a case here write that pair, or the app draws their
+    /// footer (4/7/11/14/17/27 in `select_car`, 18/16/40 in `select_track`, 9/12 in `email`, 29/34/35
+    /// in `trophies`).
     pub fn footer(&self) -> Footer {
         let i = (self.options.language as usize).min(5);
         let line = self.block().selected;
@@ -9577,6 +9684,31 @@ impl Menus {
                 Some(FOOTER_CHOOSE[i])
             }
             VIDEO_DETAIL => Some(FOOTER_LR_CHOOSE[i]),
+            // Screen 3 (`FUN_1002f330`, `switch (DAT_101f1ba0)`): line 0 (the controller list) and
+            // line 3 (*Force Feedback*, only with `+0x202a0`) give `"%s/%s - %s"` = *Left/Right -
+            // Select*; line 2 (*Calibrate*) gives *Enter - Select* only with `+0x20298` (analog);
+            // lines 1 and 4 *Enter - Select*. Without the condition the right side stays empty. In the
+            // improved lists, by the kind of the line.
+            CONTROLLER_OPTIONS => match self.selected_control_line() {
+                Some(ControlLine::Controller | ControlLine::ActiveDevice) => Some(FOOTER_LR_CHOOSE[i]),
+                Some(ControlLine::Calibrate) if self.options.edited_map().analog => {
+                    Some(FOOTER_CHOOSE[i])
+                }
+                Some(ControlLine::ForceFeedback) if self.options.available_ffb => {
+                    Some(FOOTER_LR_CHOOSE[i])
+                }
+                Some(ControlLine::Calibrate | ControlLine::ForceFeedback) => None,
+                _ => Some(FOOTER_CHOOSE[i]),
+            },
+            // Screen 37 (`FUN_1002ea50`): no *Up/Down - Move Menu*; on the right *Enter - Select* on
+            // *Back* (`DAT_101f7348 == 4`) and `"%s/%s - %s"` = *Left/Right - Increase/Decrease* on
+            // the bars.
+            CALIBRATION => {
+                return Footer {
+                    left: None,
+                    right: Some(if line == 4 { FOOTER_CHOOSE[i] } else { FOOTER_LR_INCREASE[i] }),
+                };
+            }
             // Screen 20 (`DrawSaveGameMenu` `0x10044c60`): only `"Esc - %s"` (Back) at (610, 462).
             SAVE_GAME_LIST => {
                 return Footer {
@@ -13997,6 +14129,7 @@ mod tests {
             "the tyres stop at Wets"
         );
         m.run_step(Input::Low);
+        m.game.adjustments.fuel = 0.5; // the default (1.0) is already at the top
         let c0 = m.game.adjustments.fuel;
         m.step_with_keys(Input::Nothing, false, true);
         assert!((m.game.adjustments.fuel - (c0 + 0.01)).abs() < 1e-4);
@@ -14594,7 +14727,12 @@ mod tests {
         c.done_races[6][1] = 1;
         c.cup_victory[6][1] = true;
         c.extra_offers = [true, false, true];
+        c.saved_tuning = [2, 0.75f32.to_bits(), 0, 2];
         let b = c.to_sav(None, "x", "h", |_| Vec::new());
+        let t = lm24_data::sav::HEADER_SIZE + lm24_data::sav::TAIL_OFFSET;
+        assert_eq!(&b[t + 0x320..t + 0x324], &2u32.to_le_bytes(), "tyres at tail+0x320");
+        assert_eq!(&b[t + 0x324..t + 0x328], &0.75f32.to_bits().to_le_bytes(), "fuel");
+        assert_eq!(&b[t + 0x334..t + 0x338], &2u32.to_le_bytes(), "steering at tail+0x334");
         let read = Championship::from_sav(&SavFile::from_bytes(b).unwrap());
         assert_eq!(read.extra_offers, c.extra_offers, "the flags DAT_1024e1c4/c8/cc");
         for k in 0..3 {
@@ -15354,8 +15492,8 @@ mod tests {
                 None,
                 None,
                 Some(0.5),
-                Some(0.8),
-                Some(0.8),
+                Some(1.0),
+                Some(1.0),
                 None,
                 None,
                 None,
@@ -15435,6 +15573,9 @@ mod tests {
     #[test]
     fn screen_2_bars_move_001_per_frame_and_brake() {
         let mut m = with_devices();
+        // Volumes at 0.8 (as in a `lemans.ini`; the default is 1.0, already at the top).
+        let s = &mut m.options.sound;
+        (s.sound_volume, s.music_volume, s.commentary_volume) = (0.8, 0.8, 0.8);
         for (line, field) in [(2usize, 0usize), (3, 1), (4, 2)] {
             let read = |m: &Menus| {
                 let s = &m.options.sound;
@@ -17023,13 +17164,103 @@ mod tests {
     const LR: Option<&str> = Some("Left/Right - Select");
 
     #[test]
-    fn screen_0_footer_is_of_not_measured_and_of_always() {
+    fn screen_0_footer_and_screens_without_own_case_are_the_usual() {
         let mut m = menus();
         assert_eq!(pair(&m), (SHIFT, CHOOSE));
         m.go_to(OPTIONS);
         assert_eq!(pair(&m), (SHIFT, CHOOSE));
+        // Screen 3 follows the line (`footers_of_3_and_37_follow_the_line`): on line 0, the list.
         m.go_to(CONTROLLER_OPTIONS);
-        assert_eq!(pair(&m), (SHIFT, CHOOSE));
+        assert_eq!(pair(&m), (SHIFT, LR));
+    }
+
+    /// The footers of screen 3 (`FUN_1002f330`) and screen 37 (`FUN_1002ea50`).
+    #[test]
+    fn footers_of_3_and_37_follow_the_line() {
+        let mut m = Menus::new();
+        m.go_to(CALIBRATION);
+        assert_eq!(m.footer(), Footer { left: None, right: Some("Left/Right - Increase/Decrease") });
+        m.mut_block().selected = 4;
+        assert_eq!(m.footer(), Footer { left: None, right: Some("Enter - Select") });
+        // Screen 3 with the keyboard only: the device list, *Define Keys*, *Calibrate Unavailable*,
+        // *Back*.
+        let mut m = Menus::new();
+        m.go_to(CONTROLLER_OPTIONS);
+        let right = |m: &mut Menus, l: usize| {
+            m.mut_block().selected = l;
+            assert_eq!(m.footer().left, Some("Up/Down - Move Menu"));
+            m.footer().right
+        };
+        let n = m.items().len();
+        assert_eq!(right(&mut m, 0), Some("Left/Right - Select"));
+        assert_eq!(right(&mut m, n - 1), Some("Enter - Select"));
+        if let Some(c) = m
+            .items()
+            .iter()
+            .position(|i| matches!(i.label, Label::Control(ControlLine::Calibrate)))
+        {
+            let expected = m.options.edited_map().analog.then_some("Enter - Select");
+            assert_eq!(right(&mut m, c), expected);
+        }
+    }
+
+    /// P1: `FUN_1001c720` copies the player's live tuning into the `.sav` copy when a race is
+    /// opened from the menus; *Load … Le Mans* and the demo do not copy it.
+    #[test]
+    fn the_gate_keeps_the_player_tuning_for_the_sav() {
+        let mut m = Menus::default();
+        let mut p = Vec::new();
+        m.game.adjustments.tires = Tires::Intermediate;
+        m.game.adjustments.fuel = 0.8;
+        m.game.adjustments.downforce = Downforce::High;
+        m.game.adjustments.direction = Direction::Fast;
+        let live = [Tires::Intermediate as u32, 0.8f32.to_bits(), Downforce::High as u32, 2];
+        assert_eq!(m.game.player_tuning(), live);
+        m.open_door(RaceOrigin::SelectTrack, &mut p);
+        assert_eq!(m.campaign.saved_tuning, live);
+
+        let mut r = Menus::default();
+        r.campaign.saved_tuning = [9; 4];
+        r.open_door(RaceOrigin::ResumeLeMans, &mut p);
+        assert_eq!(r.campaign.saved_tuning, [9; 4], "FUN_1003eb20 without FUN_1001c720");
+
+        let mut d = Menus::default();
+        d.game.atrativo = true;
+        d.campaign.saved_tuning = [9; 4];
+        d.open_door(RaceOrigin::SelectTrack, &mut p);
+        assert_eq!(d.campaign.saved_tuning, [9; 4], "the demo does not copy");
+    }
+
+    /// The `0x50` block of `lemans.ini`: `FUN_100186d0` reads it into the tuning and `FUN_10018cf0`
+    /// writes it; the improvement always writes the player's, even with the gate open.
+    #[test]
+    fn the_lemans_ini_block_is_the_car_tuning() {
+        let mut m = Menus::default();
+        let read = [2, 0.7f32.to_bits(), 0, 1, 1, 2, 1, 1, 0, 142, 630];
+        m.game.apply_tuning_block(&read);
+        let a = m.game.adjustments;
+        assert_eq!((a.tires, a.downforce, a.direction), (Tires::Intermediate, Downforce::Low, Direction::Fast));
+        assert_eq!((a.box_, a.speedometer), (Transmission::Manual, Speedometer::Mph));
+        assert!(a.traction_control && a.brake_assist);
+        assert_eq!(m.game.tuning_block(), read[..8]);
+
+        // Outside the list: the setting stays (documented deviation).
+        m.game.apply_tuning_block(&[7, 0.7f32.to_bits(), 5, 1, 1, 9, 1, 1]);
+        assert_eq!(m.game.adjustments.tires, Tires::Intermediate);
+
+        // Improvement: with the race open (the cup imposes 0.5 / 1 / 1) the player's is written.
+        let mut p = Vec::new();
+        m.open_door(RaceOrigin::SelectTrack, &mut p);
+        m.game.session_kind = 2;
+        m.game.state = Door::Race;
+        assert_eq!(m.game.race_tuning().fuel, 0.5, "the race imposes its own");
+        assert_eq!(m.game.tuning_block(), read[..8], "lemans.ini keeps the player's");
+
+        // Nor does the race's fuel 0 → 0.2 (`FUN_1001a370`) reach the file.
+        m.game.adjustments.fuel = 0.0;
+        m.game.session_kind = 5;
+        assert_eq!(m.game.race_tuning().fuel.to_bits(), 0x3e4c_cccd);
+        assert_eq!(m.game.tuning_block()[1], 0);
     }
 
     #[test]

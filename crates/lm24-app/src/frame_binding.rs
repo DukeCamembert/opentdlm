@@ -244,7 +244,7 @@ impl<'a> AppEffects<'a> {
 
     /// The output of `DemoCamera` when it owns the view.
     fn demo_camera(&self) -> Option<crate::demo_camera::DemoCameraOutput> {
-        ((self.race.without_player() || self.race.replay_4bc816) && !self.branches.running_intro())
+        (self.race.demo_camera_active() && !self.branches.running_intro())
             .then_some(self.drawing.demo_output)
             .flatten()
     }
@@ -278,7 +278,7 @@ impl<'a> AppEffects<'a> {
         let demo = &self.drawing.demo;
         let vehicle = if self.branches.running_intro() {
             None
-        } else if c.without_player() || c.replay_4bc816 {
+        } else if c.demo_camera_active() {
             (demo.mode_4ad85c != crate::demo_camera::DemoMode::Track)
                 .then(|| c.table_car(demo.car_4bc634))
                 .flatten()
@@ -390,7 +390,7 @@ impl<'a> AppEffects<'a> {
     /// `RaceRender` (`0x451472`, `0x451a78`).
     fn camera_car(&self) -> usize {
         let c = &*self.race;
-        if c.without_player() || c.replay_4bc816 {
+        if c.demo_camera_active() {
             c.table_car(self.drawing.demo.car_4bc634).unwrap_or(0)
         } else {
             0
@@ -538,7 +538,7 @@ impl<'a> AppEffects<'a> {
         // (`(*DAT_004bc640)()`).
         let from_opening = self.branches.opening_camera();
         let external = from_opening.or_else(|| {
-            (self.race.without_player() || self.race.replay_4bc816)
+            self.race.demo_camera_active()
                 .then_some(self.drawing.demo_output).flatten().map(|d| d.camera)
         });
         if let Some(cam) = external {
@@ -1119,7 +1119,7 @@ impl FrameEffects for AppEffects<'_> {
         // In type 8 `FUN_00423450` sets `DemoCamera` there (`FUN_00402850`); in the replay it is
         // the camera of the player.
         let replay = self.race.replay_4bc816;
-        if self.race.without_player() || replay {
+        if self.race.demo_camera_active() {
             let cars = self.race.camera_cars();
             // `DAT_006fd54c`: the cars that the last drawing saw (the fixed camera leaves an empty
             // place).
@@ -1130,7 +1130,10 @@ impl FrameEffects for AppEffects<'_> {
                 cameras: &self.race.track_cameras,
                 order: &self.race.order_in_track,
                 laps_4bd96c: self.race.variant_laps(),
-                fixed_car_4a9330: replay.then_some(self.race.player_index_in_table),
+                fixed_car_4a9330: self
+                    .race
+                    .debug_tv_camera
+                    .or(replay.then_some(self.race.player_index_in_table)),
                 fog_6fd856: fog,
                 visible_6fd54c: visible,
                 pause: false,
@@ -1883,6 +1886,26 @@ pub fn auto_end_keys(
     }
 }
 
+/// **`LM24_CAM_CAR=1`** (debug): switches on the Page Up / Page Down / Home keys that change the
+/// camera car ([`Race::debug_tv_camera`]).
+pub fn camera_car_requested() -> bool {
+    std::env::var("LM24_CAM_CAR").ok().is_some_and(|s| switch_on(&s))
+}
+
+/// **`LM24_AI_PLAYER=1`** (debug): the AI drives the player's car. `LM24_AUTO_FINISH_AI` is the old
+/// name and still works. An empty value or `0` does not switch it on.
+pub fn ai_drives_player_requested() -> bool {
+    ["LM24_AI_PLAYER", "LM24_AUTO_FINISH_AI"]
+        .iter()
+        .any(|v| std::env::var(v).ok().is_some_and(|s| switch_on(&s)))
+}
+
+/// The value of a debug switch: anything but empty and `0` switches it on.
+fn switch_on(value: &str) -> bool {
+    let v = value.trim();
+    !v.is_empty() && v != "0"
+}
+
 /// `LM24_AUTO_FINISH_CAPTURE=<png>` (for checking): a capture of the window 90 frames after the app
 /// changes phase.
 pub fn capture_after_end(
@@ -2088,6 +2111,24 @@ pub(crate) fn frame_system(
         .map_or(640.0 / 480.0, |w| w.width() / w.height());
     let view_focal = r.view.as_deref().and_then(|v| v.focal);
     state.hud_width = crate::race_hud_bevy::hud_width(ratio);
+    // **Debug (`LM24_CAM_CAR=1`):** Page Down / Page Up change the camera car (the TV cameras of
+    // `DemoCamera` follow it); Home goes back to the player's camera.
+    if camera_car_requested() {
+        let step = if keys.just_pressed(KeyCode::PageDown) {
+            1
+        } else if keys.just_pressed(KeyCode::PageUp) {
+            -1
+        } else {
+            0
+        };
+        if step != 0 {
+            let i = race.switch_camera_car(step);
+            println!("debug camera: follows car {i} of the table (Home = the player)");
+        }
+        if keys.just_pressed(KeyCode::Home) && race.debug_tv_camera.take().is_some() {
+            println!("debug camera: back to the player's camera");
+        }
+    }
     for k in 0..n {
         arm_arrival(state, race, branches);
         // The clock of the Arcade reads `9fe42c` (`0x47afae`) and `9fd6cc` (`0x47afe2`), which
@@ -2197,8 +2238,11 @@ pub(crate) fn frame_system(
             s.session_kind = branches.session_kind;
         }
     }
-    // `LM24_AUTO_FINISH_AI=1` (for checking, not in the original): the AI drives from the start.
-    if std::env::var_os("LM24_AUTO_FINISH_AI").is_some() && !race.ai_drives_player {
+    // **Debug (not in the original):** `LM24_AI_PLAYER=1` (or the old name `LM24_AUTO_FINISH_AI=1`):
+    // the AI drives the player's car from the start and for the whole session, in any mode
+    // (recordings, long races hands-free). Read on every step: it switches on again after the
+    // formation lap and the pits, which clear it.
+    if ai_drives_player_requested() && !race.ai_drives_player {
         race.ai_drives_player = true;
     }
     if n == 0 {
@@ -2214,7 +2258,7 @@ pub(crate) fn frame_system(
     let from_end = (state.end && state.arrival && !state.engine_screen)
         .then(|| crate::end_camera::end_camera(race.player.car.pos));
     // The demonstration (type 8): `DemoCamera` owns the view, with its focal length.
-    let demo = ((race.without_player() || race.replay_4bc816) && !branches.running_intro())
+    let demo = (race.demo_camera_active() && !branches.running_intro())
         .then_some(drawing.demo_output)
         .flatten();
     // `FUN_004135f0`: the cars that are not drawn ([`cars_without_drawing_4135f0`]).
@@ -2409,6 +2453,12 @@ pub(crate) fn cars_without_drawing_4135f0(race: &Race, camera: Option<usize>, en
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_switch_turns_on_with_any_value_but_empty_and_zero() {
+        assert!(switch_on("1") && switch_on(" yes "));
+        assert!(!switch_on("") && !switch_on(" 0 "));
+    }
     use crate::start::{
         execute_frame, frame, key, FrameInput, FrameState,
     };

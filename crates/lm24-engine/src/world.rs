@@ -24,8 +24,10 @@ use crate::ground::{self, GroundContact, Plane, GroundTriangle, UNITS_PER_WORLD}
 /// Grid step in world units: `0x2000` = 2.0 (`edge_objects::GRID_STEP`).
 pub const GRID_STEP: f32 = 2.0;
 
-/// How far behind the start line the fallback starting point is, in `E` (about 29 m). The `.ls`
-/// gives a TV camera, not the grid.
+/// How far the reference point of [`Track::ls_start`] is moved back behind the 1st camera, in `E`.
+/// Not a value of the original: it only serves the tools (the viewer, the examples) to put the
+/// camera near the road. The race start is the grid place (`FUN_00420fa0`/`FUN_00421470`,
+/// `lm24-app` `race::node_start`).
 pub const GRID_BEHIND: f32 = 2.4;
 
 /// The smallest engine id: `99`. Below it, the id would go to a `d3ddll` table that is never
@@ -992,8 +994,13 @@ impl Track {
         best.map(|(p, y, _)| (p, y))
     }
 
-    /// This track's starting point from its `.ls`: the script cameras (`CAMERA x y z ...`, `x =
+    /// A reference point of this track from its `.ls`: the script cameras (`CAMERA x y z ...`, `x =
     /// arg0/4096`, `z = arg2/4096`) with the height of the road below.
+    ///
+    /// **It is not the race start.** The original places the cars by the grid place
+    /// (`FUN_00420fa0`/`FUN_00421470`, from the node table of the `.trk`), and so does the rewrite
+    /// (`lm24-app` `Race::node_start`). This point serves the tools and as a provisional value in
+    /// `main.rs`, which the grid replaces before the 1st step.
     pub fn ls_start(&self, path_ls: &Path) -> Option<Start> {
         let ls = lm24_data::ls::LevelScript::open(path_ls).ok()?;
         let points: Vec<(f32, f32)> = ls

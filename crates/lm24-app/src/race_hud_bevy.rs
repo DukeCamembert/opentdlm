@@ -32,6 +32,31 @@ use crate::menus::{Phase, AppMenus};
 /// The height of the virtual screen of the HUD (`DAT_006c9f94` at 640x480).
 const HEIGHT: i32 = 480;
 
+/// **Debug (not in the original):** the key that hides and shows the race HUD (clean recordings).
+pub const HIDE_HUD_KEY: KeyCode = KeyCode::F10;
+
+/// 0 = not read yet; 1 = visible; 2 = hidden. Starts hidden with `LM24_NO_HUD=1`.
+static HUD_HIDDEN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The race HUD is hidden ([`HIDE_HUD_KEY`] or `LM24_NO_HUD=1`).
+pub fn hud_hidden() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    match HUD_HIDDEN.load(Relaxed) {
+        0 => {
+            let yes = std::env::var("LM24_NO_HUD").ok().is_some_and(|v| no_hud_on(&v));
+            HUD_HIDDEN.store(u8::from(yes) + 1, Relaxed);
+            yes
+        }
+        v => v == 2,
+    }
+}
+
+/// The value of `LM24_NO_HUD`: anything but empty and `0` switches it on.
+fn no_hud_on(value: &str) -> bool {
+    let v = value.trim();
+    !v.is_empty() && v != "0"
+}
+
 /// The width `W` of the virtual screen of the HUD for a window: the height is always 480 and the
 /// width follows the proportion.
 pub fn hud_width(ratio: f32) -> i32 {
@@ -1423,9 +1448,15 @@ pub fn draw_race_hud(
     ),
     mut sums: Option<ResMut<Assets<lm24_render_bevy::ui_add::SumInUi>>>,
     screen: Option<Res<crate::engine_screens::ScreenState>>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
 ) {
     // The time of this part in the slow frame line (`fps_counter`).
     let _stopwatch = crate::fps_counter::stopwatch(crate::fps_counter::Part::Hud);
+    if keys.is_some_and(|t| t.just_pressed(HIDE_HUD_KEY)) {
+        let hidden = !hud_hidden();
+        HUD_HIDDEN.store(u8::from(hidden) + 1, std::sync::atomic::Ordering::Relaxed);
+        println!("hud: {} (F10, debug)", if hidden { "hidden" } else { "visible" });
+    }
     let canvas = window
         .iter()
         .next()
@@ -1436,6 +1467,7 @@ pub fn draw_race_hud(
         .spawn((
             HudPiece,
             NewHudRoot,
+            if hud_hidden() { Visibility::Hidden } else { Visibility::Inherited },
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
@@ -2852,6 +2884,11 @@ pub fn draw_race_hud(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_hud_switches_on_with_any_value_but_empty_and_zero() {
+        assert!(no_hud_on("1") && !no_hud_on("") && !no_hud_on("0"));
+    }
     use crate::race_hud::record;
 
     /// A HUD tree like the frame's: the root and two pieces, the 2nd at `x` pixels.

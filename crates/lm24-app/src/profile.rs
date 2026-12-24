@@ -7,6 +7,11 @@
 //! The rewrite does the same with its own file, in the same format, at `%LOCALAPPDATA%\Le Mans 24
 //! Hours\profile\lemans.ini`; it never writes to the game installation. The options that the
 //! original does not have go to `improvements.ini`, next to it.
+//!
+//! The block of 11 `u32` (`0x50`, `+0x20e64`): the first 8 are `Game::adjustments`
+//! (`Game::tuning_block`; always the player's, an improvement: the original wrote the one the race
+//! imposes). The fields the rewrite does not use yet (the last 3 `u32` of the block, the other
+//! controllers, the profile name, …) pass through unchanged from the file read to the one written.
 
 use std::path::{Path, PathBuf};
 
@@ -99,6 +104,10 @@ pub fn apply_defaults(menus: &mut Menus) {
     o.sound.sound_volume = 1.0;
     o.sound.music_volume = 1.0;
     o.sound.commentary_volume = 1.0;
+    // The channels: the exe's 40 (`0x6eac1c`) only stay without devices; each device enumerated
+    // (`FUN_1002c4a0`) sets 32 if it has ≤ 32 free hardware mixing buffers, else 64. The `cpal`
+    // outputs have no hardware mixing: 32.
+    o.sound.channels = if o.sound.devices.is_empty() { 40 } else { 32 };
 }
 
 /// A volume of the file, clamped to `0.0..=1.0` (a `NaN` becomes the default `1.0`).
@@ -142,6 +151,8 @@ pub fn apply_ini(menus: &mut Menus, ini: &LemansIni) {
     }
     o.language = (ini.word_14 as usize).min(frontend::LANGUAGES.len() - 1) as u8;
     menus.player_name = field_name(&ini.player_name_raw);
+    // The `0x50` block (`+0x20e64`, 11 `u32`): the car tuning.
+    menus.game.apply_tuning_block(&ini.block);
 }
 
 /// The name of the 32 B field: up to the NUL, in Latin-1, cut to 15 characters.
@@ -349,7 +360,11 @@ pub fn apply_install_dat(menus: &mut Menus, root: &Path) -> bool {
 }
 
 /// The default file (to save when none was read): the header with the defaults and one controller,
-/// the keyboard.
+/// the keyboard. The defaults are those of `FUN_10019140` (the 10 options, device 0, the volumes
+/// 1.0, the `0x50` block = `1, 1.0, 1, 0, 0, 1, 1, 0, 0, 142, 630`) and, where it does not write,
+/// those of the exe's `Globals_BEGIN` (`+0x20e70`/`+0x20e84` = 0; the 3D `0x6e9718 = 0` and the
+/// speakers `0x6e972c = 4` of device 0). The stamp `DAT_10095584` starts at 1 (`.data`). The
+/// channels are rewritten by [`options_ini`] from the options.
 fn ini_per_default() -> LemansIni {
     LemansIni {
         version: VERSION,
@@ -361,7 +376,7 @@ fn ini_per_default() -> LemansIni {
         kind: 32,
         entry0: 0,
         entry1: 4,
-        block: [1, 0.5f32.to_bits(), 1, 0, 0, 1, 1, 0, 0, 142, 630],
+        block: [1, 1.0f32.to_bits(), 1, 0, 0, 1, 1, 0, 0, 142, 630],
         command_count: 1,
         command_current: 0,
         commands: vec![Profile::keyboard()],
@@ -416,6 +431,8 @@ pub fn options_ini(menus: &Menus, base: Option<&LemansIni>) -> LemansIni {
     ini.command_count = ini.commands.len() as u32;
     ini.stamp = o.sound.commentary_on() as u32;
     ini.word_14 = o.language as u32;
+    // The `0x50` block: the 8 tuning fields the rewrite has (`+0x20e84/88/8c` stay as read).
+    ini.block[..8].copy_from_slice(&menus.game.tuning_block());
     // The name: like the original's `strcpy` (`FUN_10046a80`), the name + NUL are written and the
     // rest of the field stays.
     let name: Vec<u8> = menus
@@ -741,6 +758,20 @@ mod tests {
         assert_eq!(new.commands[1].keys[0], 0x42);
         assert_eq!(&new.player_name_raw[..10], b"Al\0e\0HNYX\0");
         assert_eq!(LemansIni::parse(&ini_bytes(&new)).unwrap(), new);
+    }
+
+    /// The `0x50` block: `FUN_100186d0` puts it into the tuning and `FUN_10018cf0` writes it back.
+    #[test]
+    fn tuning_comes_from_block_and_goes_back() {
+        let mut base = ini_per_default();
+        base.block = [3, 0.9f32.to_bits(), 2, 1, 1, 0, 0, 1, 0, 142, 630];
+        let mut m = Menus::new();
+        apply_ini(&mut m, &base);
+        assert_eq!(m.game.adjustments.tires, frontend::Tires::Rain);
+        assert_eq!(m.game.adjustments.box_, frontend::Transmission::Manual);
+        assert_eq!(options_ini(&m, Some(&base)).block, base.block);
+        m.game.adjustments.downforce = frontend::Downforce::Low;
+        assert_eq!(options_ini(&m, Some(&base)).block[2], 0);
     }
 
     #[test]

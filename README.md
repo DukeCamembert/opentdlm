@@ -134,6 +134,12 @@ game's six languages (English, French, German, Spanish, Italian, Portuguese).
   original's GAME SAVED OK; Amateur and Professional then resume it, and a finished 24 Hours
   deletes it. Choosing Le Mans on the main menu keeps the save in use (the original switched to
   `default`).
+- **Car setup in `lemans.ini`.** The file always keeps the player's own setup. The original also
+  wrote it while a race was open, so quitting in the middle of a cup left the cup's imposed setup
+  (and a fuel of 0 turned into 0.2) as the player's setup at the next start.
+- **Recording helpers.** `LM24_AI_PLAYER=1` lets the AI drive the player's car for the whole
+  session; `LM24_CAM_CAR=1` makes Page Down / Page Up point the TV cameras at another car (Home goes
+  back); F10 hides and shows the race HUD (`LM24_NO_HUD=1` starts without it).
 
 ## Building from source
 

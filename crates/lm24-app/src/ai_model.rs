@@ -69,7 +69,10 @@ impl ModelPieces {
         let wheels = car.wheel_positions();
         let engine = simulation::car_engine(root, name, car.tire_radius());
         let mut car_cfg = simulation::car_config(root, name);
-        simulation::adjust_axes_wheels(&mut car_cfg, &wheels);
+        // `DAT_006fb758` (the minimum y of the track) for the recovery, as for the player.
+        if let Some(y) = simulation::track_min_y(root, track) {
+            car_cfg.recovery_base = y;
+        }
         // The gear ratios read by `AiDrive` (`+0x2120 + gear·4`, `0x42e0a8`), as in
         // `Race::from_world`.
         car_cfg.gear_ratios[..7].copy_from_slice(&engine.relations);

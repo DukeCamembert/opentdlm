@@ -3357,6 +3357,11 @@ pub fn start_frontend(
     // already uses it.
     if let Some(ini) = profile.as_deref().and_then(|p| p.read.as_ref()) {
         menus.campaign.language = ini.word_14.min(5) as u8;
+        // The end of `FUN_100186d0`: nos. 1, 2, 3 and 6 of the block of 11 `u32`
+        // (`+0x20e64/68/6c/78`) go to the saved tuning of the `.sav` (`DAT_1024e198/19c/1a0/1ac`);
+        // a `.sav` loaded afterwards replaces it.
+        let b = &ini.block;
+        menus.campaign.saved_tuning = [b[0], b[1], b[2], b[5]];
     }
     fill_install(&mut menus, &game.runtime.root);
     load_save_in_use(&mut menus, profile.as_deref());
@@ -7125,8 +7130,8 @@ mod tests {
             bars,
             vec![
                 ("Sound Vol", Some(0.42)),
-                ("Music Vol", Some(0.8)),
-                ("Commentary Vol", Some(0.8))
+                ("Music Vol", Some(1.0)),
+                ("Commentary Vol", Some(1.0))
             ]
         );
         assert!(t.lines.iter().all(|l| !l.text.contains('%')));

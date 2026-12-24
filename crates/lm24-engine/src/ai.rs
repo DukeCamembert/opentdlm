@@ -2181,8 +2181,7 @@ mod tests {
 
     #[test]
     fn engine_spends_more_with_throttle() {
-        let mut car_cfg = CarConfig::default();
-        car_cfg.engine_consumption_coef = 0x100;
+        let car_cfg = CarConfig::default();
         let amb = EnvironmentAi {
             active_race: true,
             step_counter: -1,

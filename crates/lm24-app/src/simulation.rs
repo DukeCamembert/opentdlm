@@ -3077,33 +3077,8 @@ pub fn road_height_in_ground(ground: &[GroundTriangle], px: f32, pz: f32) -> Opt
     more_low.or(nearest.map(|(_, y)| y))
 }
 
-/// The geometry of the steering: the axles come from the positions of the wheels.
-pub fn adjust_axes_wheels(cfg: &mut CarConfig, wheels: &[[i32; 3]]) {
-    if let (Some(front), Some(behind)) = (axis_of_front(wheels), axis_of_behind(wheels)) {
-        cfg.axis_front = front;
-        cfg.axis_behind = behind;
-        cfg.yaw_inertia = (front + behind) * (front + behind) / 12;
-    }
-}
-
-/// The distance to the front axle (in `u`): the largest longitudinal position of the wheels
-/// (`wheels[i][2]`).
-pub fn axis_of_front(wheels: &[[i32; 3]]) -> Option<i32> {
-    wheels.iter().map(|r| r[2]).max().filter(|z| *z > 0)
-}
-
-/// The distance to the rear axle (in `u`): the size of the smallest longitudinal position of the
-/// wheels.
-pub fn axis_of_behind(wheels: &[[i32; 3]]) -> Option<i32> {
-    wheels
-        .iter()
-        .map(|r| r[2])
-        .min()
-        .filter(|z| *z < 0)
-        .map(|z| -z)
-}
-
-/// Is there road (a horizontal tile) containing `(px, pz)` in plan?
+/// Is there road (a horizontal tile) containing `(px, pz)` in plan? Only a measure for the AI
+/// reports (`steps_with_wheels_to_minus`).
 pub fn has_ground_in(ground: &[GroundTriangle], px: f32, pz: f32) -> bool {
     ground.iter().any(|t| {
         if t.plane.normal[1].abs() < 0.7 {
@@ -3157,6 +3132,14 @@ pub fn car_config(root: &Path, car_name: &str) -> CarConfig {
         }
     }
     cfg
+}
+
+/// **The minimum y of the track** (`DAT_006fb758`, the `recovery_base` of [`CarConfig`]) from the
+/// `.trk` of the track `name` (`TrkFile::track_min_y`). `None` without the file.
+pub fn track_min_y(root: &Path, name: &str) -> Option<i32> {
+    let name = name.to_lowercase();
+    let trk = game_dir::data_dir(root).join(&name).join(format!("{name}.trk"));
+    lm24_data::trk::TrkFile::open(&trk).ok().map(|t| t.track_min_y())
 }
 
 /// The 27 fields of the player's `.car` (`None` if the file does not open).

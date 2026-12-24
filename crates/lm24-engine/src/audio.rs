@@ -189,10 +189,14 @@ pub const ENGINE_MINIMUM_STOP: i32 = 0xac4;
 /// read by the `IDIV` at `0x47d8fc`.
 pub const ENGINE_CUT: i32 = 8_600;
 
-/// Gain of the first engine voice (`mid_1`, sample 4 of the `.sam`): field `0x4b1080` of the table.
-/// See [`affine_engine_frequency`].
+/// Gain of an example voice (`mid_1`, sample 4 of the `.sam`), for the tests and the examples: the
+/// line through the two points measured in the running game (750 rpm → 28 383 Hz and 8600 rpm →
+/// 48 097 Hz). **Not used in the game:** [`CarEngine`] reads the slope of each voice from the sample
+/// table at the end of the `.trk` (`DAT_004b1078`, filled by `FUN_00429a50`). See
+/// [`affine_engine_frequency`].
 pub const VOICE_1_GAIN: i32 = 21_597;
-/// Offset (Hz) of the first voice: field `0x4b1084` of the table.
+/// Offset (Hz) of the same example voice (see [`VOICE_1_GAIN`]); in the game, the base of the
+/// record.
 pub const VOICE_1_STOP: i32 = 26_500;
 
 /// The engine pitch rule, affine in the rpm with a 2756 Hz minimum (`FUN_0047d270`,
@@ -250,9 +254,9 @@ pub struct Engine {
     /// Number of the sample in `LeMans.sam`; selects the row of the DLL table (see
     /// [`audio_race::sample`]).
     pub index: usize,
-    /// Field `0x4b1080` of the table (the gain). Default [`VOICE_1_GAIN`].
+    /// Field `0x4b1080` of the table (the gain; the slope of the `.trk` record).
     pub gain: i32,
-    /// Field `0x4b1084` of the table (the Hz offset). Default [`VOICE_1_STOP`].
+    /// Field `0x4b1084` of the table (the Hz offset; the base of the record).
     pub stop: i32,
     /// Divisor of the rule (`+0x20e0` of the car, in rpm).
     pub maximum: i32,
@@ -280,18 +284,19 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Default gain (the first voice, `mid_1`).
+    /// The gain of the example voice ([`VOICE_1_GAIN`]).
     pub fn gain_per_default() -> i32 {
         VOICE_1_GAIN
     }
 
-    /// Default offset (the first voice, `mid_1`).
+    /// The offset of the example voice ([`VOICE_1_STOP`]).
     pub fn stop_per_default() -> i32 {
         VOICE_1_STOP
     }
 
     /// An engine from a sample already read, with the cut (`+0x20e0`) in rpm and the rest from the
-    /// DLL table for the given `index`.
+    /// DLL table for the given `index`. `gain`/`stop` start with the example voice
+    /// ([`VOICE_1_GAIN`]); [`CarEngine`] puts in those of the `.trk` record.
     pub fn new(samples: Vec<i16>, origin_rate: u32, index: usize, maximum: i32) -> Self {
         let line = audio_race::sample(index);
         Engine {

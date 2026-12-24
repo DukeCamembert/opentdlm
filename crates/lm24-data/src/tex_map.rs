@@ -27,12 +27,12 @@ pub const MAP_TRACK02: &[(i32, &str)] = &[
     (33, "A_BARRE2"),
     (34, "AD-MODI1"),
     (41, "A_DOME"),
-    (42, "O_POLE"),   // dark beam/post, to be confirmed
+    (42, "A_BARRER"), // barrier: a thin strip (1.9 u² on the whole track); the rule gives index 92
     (69, "A_BAR1"),
     (93, "CROWD"),    // spectators
     (94, "CROWD2"),   // spectators (the 2nd crowd)
     // --- To be confirmed
-    (116, "89"), // blue/white grandstand roof, to be confirmed
+    (116, "89"),      // blue/white grandstand roof (the owner gave index 89; the rule agrees)
 ];
 
 /// The correction table of a track, by its name (e.g. `"TRACK02"`). Only `track02` has one; the

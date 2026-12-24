@@ -52,42 +52,17 @@ impl RacePhase {
 }
 
 
-/// The fraction of the lap where each gate falls: the bridge between the game nodes and the
-/// measured path, for the tracks without a node table.
-pub fn gate_fractions(ls_nodes: &[i32], splits: &[f32]) -> Vec<f32> {
-    let n3 = ls_nodes.get(3).copied().unwrap_or(0) as f32;
-    let n4 = ls_nodes.get(4).copied().unwrap_or(0) as f32;
-    let node_total = (n3 + n4).max(1.0);
-    let mut fractions = Vec::with_capacity(ls_nodes.len());
-    for (i, &node) in ls_nodes.iter().enumerate() {
-        let f = match i {
-            0 => 0.0,
-            1 | 2 => splits
-                .get(i - 1)
-                .copied()
-                .filter(|f| (0.0..1.0).contains(f))
-                .unwrap_or(node as f32 / node_total),
-            _ => node as f32 / node_total,
-        };
-        fractions.push(f.rem_euclid(1.0));
-    }
-    fractions
-}
-
 /// The gates of a track, already translated to the app's path.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackGates {
     /// The game's node indices, in `.ls` order (for the report and the HUD).
     pub from_ls: Vec<i32>,
-    /// The lap fractions of each gate ([`gate_fractions`]).
+    /// The lap fractions of each gate (the node ÷ the total; only for the log and the telemetry).
     pub fractions: Vec<f32>,
     /// The table that the engine uses ([`Gates`]): the nodes in the app's path.
     pub gates: Gates,
     /// The number of nodes of the path (the `node_count` of `CarTrackProgress`).
     pub node_count: i32,
-    /// `true` = the nodes are those of the game (the `.trk` table): the `CHECKPOINT`s are literal
-    /// node indices.
-    pub from_trk: bool,
 }
 
 impl TrackGates {
@@ -98,26 +73,6 @@ impl TrackGates {
             fractions: Vec::new(),
             gates: Gates::default(),
             node_count: 0,
-            from_trk: false,
-        }
-    }
-
-    /// Translates the `CHECKPOINT`s of the `.ls` to the nodes of the path (of `nodes` nodes).
-    pub fn from_ls(ls_nodes: Vec<i32>, splits: &[f32], nodes: usize) -> Self {
-        let fractions = gate_fractions(&ls_nodes, splits);
-        let n = nodes.max(1) as i32;
-        let gates = Gates::new(
-            fractions
-                .iter()
-                .map(|f| ((f * n as f32).round() as i32).rem_euclid(n))
-                .collect(),
-        );
-        TrackGates {
-            from_ls: ls_nodes,
-            fractions,
-            gates,
-            node_count: n,
-            from_trk: false,
         }
     }
 
@@ -140,7 +95,6 @@ impl TrackGates {
             fractions,
             gates,
             node_count: n,
-            from_trk: true,
         }
     }
 
@@ -212,7 +166,8 @@ pub fn crossed_lap(gates: &TrackGates, crossings: &[(usize, i32)]) -> bool {
 pub type BestAndPartial = (Option<u32>, [u32; 2]);
 
 
-/// The track progress of a car: the engine model ([`ProgressCar`]) plus the bridge of the node.
+/// The track progress of a car: the engine model ([`ProgressCar`]) plus the lap fraction (for the
+/// log) and the history of the crossings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Laps {
     /// The `car_sim` car of the model (`lap`/`node` are those of `CarTrackProgress`).
@@ -237,7 +192,7 @@ pub struct Laps {
     pub best_partial: [u32; 2],
     /// Steps since the construction/restart (the base of the lap time).
     pub counted_steps: u64,
-    /// The track in game nodes (only with `from_trk`): the regions and the alignment.
+    /// The track in game nodes: the regions and the alignment.
     pub node_track: Option<lm24_engine::track::NodeTrack>,
     /// The crossings of this step: `(gate, +1/−1)`.
     pub step_crossings: Vec<(usize, i32)>,
@@ -304,30 +259,17 @@ impl Laps {
         start: [f32; 3],
         race_laps: i32,
     ) -> Option<Self> {
-        Self::from_ls_with_nodes(nodes, ls, start, race_laps, false)
+        Self::from_ls_with_track(nodes, ls, start, race_laps, None)
     }
 
-    /// Like [`Laps::from_ls`], but `from_trk = true` when the nodes are those of the game
-    /// (`NodeTrack`).
-    #[cfg(test)]
-    pub fn from_ls_with_nodes(
-        nodes: Vec<No>,
-        ls: &LevelScript,
-        start: [f32; 3],
-        race_laps: i32,
-        from_trk: bool,
-    ) -> Option<Self> {
-        Self::from_ls_with_track(nodes, ls, start, race_laps, from_trk, None)
-    }
-
-    /// Like [`Laps::from_ls_with_nodes`], but with the track in nodes (the regions), which
-    /// `CarCrossGate` needs.
+    /// Like [`Laps::from_ls`], but with the track in nodes (the regions), which `CarCrossGate` needs
+    /// for region 16 (`FUN_0047c210(0x10, …)`). The `nodes` are those of the `.trk` table and the
+    /// `CHECKPOINT`s are literal indices into it.
     pub fn from_ls_with_track(
         nodes: Vec<No>,
         ls: &LevelScript,
         start: [f32; 3],
         race_laps: i32,
-        from_trk: bool,
         node_track: Option<lm24_engine::track::NodeTrack>,
     ) -> Option<Self> {
         if nodes.len() < 3 {
@@ -337,21 +279,7 @@ impl Laps {
         if gates.is_empty() {
             return None;
         }
-        let splits: Vec<f32> = ls
-            .with("SPLITS")
-            .next()
-            .map(|c| {
-                c.args
-                    .iter()
-                    .filter_map(|a| a.parse::<f32>().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let gate_list = if from_trk {
-            TrackGates::from_game_nodes(gates.nodes, nodes.len())
-        } else {
-            TrackGates::from_ls(gates.nodes, &splits, nodes.len())
-        };
+        let gate_list = TrackGates::from_game_nodes(gates.nodes, nodes.len());
         let arcs = race::node_arcs(&nodes);
         let length = *arcs.last().unwrap_or(&0.0);
         let start_arc = race::projection_in_path(&nodes, start).0;
@@ -368,7 +296,6 @@ impl Laps {
                 track_length: node_track
                     .as_ref()
                     .map_or(nodes.len() as i32, |p| p.length_1aa8),
-                update_lap_started: true,
                 is_player: true,
                 ..ProgressConfig::default()
             },
@@ -479,15 +406,16 @@ impl Laps {
         }
     }
 
-    /// One step of the progress at position `pos` (world, `E`) without the wheels: the node is the
-    /// bridge ([`Self::car_node`]).
+    /// One step of the progress at position `pos` (world, `E`) without the wheels (only the tests):
+    /// the node is the nearest one ([`Self::car_node`]).
     #[cfg(test)]
     pub fn run_step(&mut self, pos: [f32; 3]) {
         self.step_with_wheels(pos, None, false);
     }
 
     /// One step of the progress (`CarTrackProgress` `0x47ce60`). With the `wheels` the node comes
-    /// from the wheel contacts, as in the original.
+    /// from the wheel contacts, as in the original. In the game there are always wheels and a `.trk`;
+    /// without them (the tests) the node is the nearest one, as in [`Self::run_step`].
     pub fn step_with_wheels(
         &mut self,
         pos: [f32; 3],
@@ -505,10 +433,10 @@ impl Laps {
         let total = self.length.max(1e-3);
         self.fraction = (arc - self.start_arc).rem_euclid(total) / total;
         let n = self.gates.node_count;
-        // The node of the car (0..n-1): the nearest one when the nodes are those of the game (the
-        // `.trk` table); else by the lap fraction.
+        // The node of the car: the face under the wheel (`0x47ceb9`); without wheels (the tests),
+        // the nearest one.
         let in_region = self.in_gate_region(pos);
-        let track = self.node_track.as_ref().filter(|_| self.gates.from_trk);
+        let track = self.node_track.as_ref();
         let rel = match (wheels, track) {
             (Some(wheels), Some(p)) => crate::simulation_step::progress_without_guard(
                 &mut self.progress,
@@ -552,20 +480,14 @@ impl Laps {
         self.requested_stop |= rel.pit_stop;
     }
 
-    /// The node of the car on the path: the nearest one when the nodes are those of the game
-    /// (`from_trk`), else by the lap fraction.
+    /// The nearest node to the position: the grid's on a restart and the tests' without wheels.
     fn car_node(&self, pos: [f32; 3]) -> i32 {
-        let n = self.gates.node_count.max(1);
-        if self.gates.from_trk {
-            let raw = [
-                (pos[0] * (64.0 * 4096.0)) as i32,
-                (pos[1] * (64.0 * 4096.0)) as i32,
-                (pos[2] * (64.0 * 4096.0)) as i32,
-            ];
-            lm24_engine::ai::nearest_node(&self.nodes, raw) as i32
-        } else {
-            ((self.fraction * n as f32) as i32).rem_euclid(n)
-        }
+        let raw = [
+            (pos[0] * (64.0 * 4096.0)) as i32,
+            (pos[1] * (64.0 * 4096.0)) as i32,
+            (pos[2] * (64.0 * 4096.0)) as i32,
+        ];
+        lm24_engine::ai::nearest_node(&self.nodes, raw) as i32
     }
 
     /// Region 16 of `CarCrossGate` (`FUN_0047c210(0x10, car)`): with the track in game nodes the
@@ -581,9 +503,6 @@ impl Laps {
     }
 
     fn in_gate_region(&self, pos: [f32; 3]) -> bool {
-        if std::env::var_os("LM24_REGION16").is_some_and(|v| v.to_string_lossy() == "0") {
-            return true;
-        }
         match &self.node_track {
             Some(p) => {
                 let raw = [
@@ -987,25 +906,18 @@ mod tests {
 
     #[test]
     fn ls_gates_stay_in_lap_order() {
-        let gates = TrackGates::from_ls(vec![0, 86, 221, 328, 8], &[0.310, 0.704], 1000);
+        let gates = TrackGates::from_game_nodes(vec![0, 86, 221, 328, 8], 341);
         assert_eq!(gates.lap_order(), vec![0, 4, 1, 2, 3]);
-        assert!(
-            (gates.fractions[1] - 0.310).abs() < 1e-6,
-            "{:?}",
-            gates.fractions
-        );
-        assert!((gates.fractions[2] - 0.704).abs() < 1e-6);
-        assert!((gates.fractions[4] - 8.0 / 336.0).abs() < 1e-6);
-        assert!((gates.fractions[3] - 328.0 / 336.0).abs() < 1e-6);
-        assert_eq!(gates.gates.nodes, vec![0, 310, 704, 976, 24]);
+        assert_eq!(gates.gates.nodes, vec![0, 86, 221, 328, 8]);
+        assert!((gates.fractions[1] - 86.0 / 341.0).abs() < 1e-6);
     }
 
     #[test]
     fn lap_goes_up_when_car_crosses_gate_zero() {
-        let nodes = ring(12.0, 48);
+        let nodes = ring(12.0, 341);
         let start = in_ring(12.0, 0.0);
         let mut v = Laps::from_ls(nodes, &track02_ls(), start, 1).expect("the gates");
-        assert_eq!(v.gates.node_count, 48);
+        assert_eq!(v.gates.node_count, 341);
         assert_eq!(v.lap(), 1, "the 1st lap is that of the start");
         for k in 0..=360 {
             let a = 2.0 * std::f32::consts::PI * k as f32 / 360.0;
@@ -1050,7 +962,7 @@ mod tests {
     #[test]
     fn best_lap_its_partial_guard() {
         let start = in_ring(12.0, 0.0);
-        let mut v = Laps::from_ls(ring(12.0, 48), &track02_ls(), start, 5).expect("the gates");
+        let mut v = Laps::from_ls(ring(12.0, 341), &track02_ls(), start, 5).expect("the gates");
         let mut car = CarState::at_rest();
         let mut best = Vec::new();
         for steps in [360, 360, 180, 360] {

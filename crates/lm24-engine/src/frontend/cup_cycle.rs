@@ -659,7 +659,11 @@ impl Menus {
     }
 
     /// The update of 26: ←/→ on *Select* turn the carousel; the rest is the generic navigation (Esc
-    /// chooses *Back*).
+    /// chooses *Back*). The drawing and the requests have no sound; the `0xe` of the arrows comes
+    /// from the generic handler `FUN_1001aa00`: both items of the constructor `FUN_1003e9c0` are of
+    /// **type 1**, and in a type 1 the arrows play `0xe` when the text has `+0x40`, `+0x44` or
+    /// `+0x48` ≠ 0 (outside screens 21/33/38). *Select* has `+0x44 = +0x48 = 1` and plays; *Back* has
+    /// all three at 0 and does not.
     pub(super) fn screen_26(&mut self, e: Input, p: &mut Vec<Request>) {
         // The generic input (`FUN_1001aa00`) is off during the rotation (`e2cc4 != 0`).
         if self.cup.rotation_26 != 0 {
